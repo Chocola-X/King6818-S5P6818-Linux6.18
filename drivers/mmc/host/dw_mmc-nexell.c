@@ -89,6 +89,21 @@ MODULE_DEVICE_TABLE(of, dw_mci_nexell_match);
 
 static int dw_mci_nexell_probe(struct platform_device *pdev)
 {
+	/* Move SD0 off CPU PLL1 before the first block request.
+	 * Both PLLs start at 800 MHz on the KING SD firmware.
+	 */
+	if (platform_get_resource_byname(pdev, IORESOURCE_MEM, "sdclk")) {
+		void __iomem *clk = devm_platform_ioremap_resource_byname(pdev, "sdclk");
+
+		if (IS_ERR(clk))
+			return PTR_ERR(clk);
+		if (readl(clk + 4) == 0x64) {
+			writel(0x60, clk + 4);
+			readl(clk + 4);
+			dev_info(&pdev->dev, "SD0 reparented to PLL0/4\n");
+		}
+	}
+
 	return dw_mci_pltfm_register(pdev, device_get_match_data(&pdev->dev));
 }
 
