@@ -826,6 +826,17 @@ config MMC_DW_EXYNOS
 	  Synopsys DesignWare Memory Card Interface driver. Select this option
 	  for platforms based on Exynos4 and Exynos5 SoC's.
 
+config MMC_DW_NEXELL
+	tristate "Nexell S5PXX18 specific extensions for Synopsys DW Memory Card Interface"
+	depends on MMC_DW
+	select MMC_DW_PLTFM
+	depends on ARCH_NEXELL || COMPILE_TEST
+	help
+	  This selects support for Nexell S5PXX18 (S5P4418/S5P6818) SoC
+	  specific extensions to the Synopsys DesignWare Memory Card
+	  Interface driver. Select this option for platforms based on
+	  Nexell SoC's, such as the KING6818 board.
+
 config MMC_DW_HI3798CV200
 	tristate "Hi3798CV200 specific extensions for Synopsys DW Memory Card Interface"
 	depends on MMC_DW
