@@ -369,3 +369,7 @@ config ACPI_CPPC_CPUFREQ_FIE
 endif
 
 endmenu
+
+config ARM_KING6818_CPUFREQ
+	tristate "KING6818 shared PLL1 CPU frequency scaling"
+	depends on ARM64 && CPU_FREQ && OF && I2C_ALGOBIT
