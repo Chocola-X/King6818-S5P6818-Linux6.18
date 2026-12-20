@@ -2424,6 +2424,34 @@ static const struct s3c24xx_serial_drv_data s3c6400_serial_drv_data = {
 #define S3C6400_SERIAL_DRV_DATA NULL
 #endif
 
+#ifdef CONFIG_ARCH_NEXELL
+static const struct s3c24xx_serial_drv_data s5p6818_serial_drv_data = {
+	.info = {
+		.name		= "Nexell S5P6818 UART",
+		.type		= TYPE_S3C6400,
+		.port_type	= PORT_S3C6400,
+		.iotype		= UPIO_MEM,
+		.has_divslot	= true,
+		.rx_fifomask	= S5PV210_UFSTAT_RXMASK,
+		.rx_fifoshift	= S5PV210_UFSTAT_RXSHIFT,
+		.rx_fifofull	= S5PV210_UFSTAT_RXFULL,
+		.tx_fifofull	= S5PV210_UFSTAT_TXFULL,
+		.tx_fifomask	= S5PV210_UFSTAT_TXMASK,
+		.tx_fifoshift	= S5PV210_UFSTAT_TXSHIFT,
+		.def_clk_sel	= S3C2410_UCON_CLKSEL0,
+		.num_clks	= 1,
+		.clksel_mask	= 0,
+		.clksel_shift	= 0,
+	},
+	.def_cfg = {
+		.ucon		= S5PV210_UCON_DEFAULT,
+		.ufcon		= S5PV210_UFCON_DEFAULT,
+		.has_fracval	= 1,
+	},
+	.fifosize = { 256, 64, 16, 16 },
+};
+#endif
+
 #ifdef CONFIG_CPU_S5PV210
 static const struct s3c24xx_serial_drv_data s5pv210_serial_drv_data = {
 	.info = {
@@ -2639,6 +2667,10 @@ MODULE_DEVICE_TABLE(platform, s3c24xx_serial_driver_ids);
 static const struct of_device_id s3c24xx_uart_dt_match[] = {
 	{ .compatible = "samsung,s3c6400-uart",
 		.data = S3C6400_SERIAL_DRV_DATA },
+#ifdef CONFIG_ARCH_NEXELL
+	{ .compatible = "nexell,s5p6818-uart",
+		.data = &s5p6818_serial_drv_data },
+#endif
 	{ .compatible = "samsung,s5pv210-uart",
 		.data = S5PV210_SERIAL_DRV_DATA },
 	{ .compatible = "samsung,exynos4210-uart",
@@ -2818,6 +2850,10 @@ static int __init s5pv210_early_console_setup(struct earlycon_device *device,
 	return samsung_early_console_setup(device, opt);
 }
 
+#ifdef CONFIG_ARCH_NEXELL
+OF_EARLYCON_DECLARE(s5p6818, "nexell,s5p6818-uart",
+		    s5pv210_early_console_setup);
+#endif
 OF_EARLYCON_DECLARE(s5pv210, "samsung,s5pv210-uart",
 			s5pv210_early_console_setup);
 OF_EARLYCON_DECLARE(exynos4210, "samsung,exynos4210-uart",
