@@ -86,6 +86,9 @@ struct arch_timer_mem {
 
 #ifdef CONFIG_ARM_ARCH_TIMER
 
+#ifdef CONFIG_ARCH_NEXELL
+extern u32 s5p6818_counter_rate;
+#endif
 extern u32 arch_timer_get_rate(void);
 extern u64 (*arch_timer_read_counter)(void);
 extern struct arch_timer_kvm_info *arch_timer_get_kvm_info(void);

@@ -40,7 +40,19 @@ static cycles_t notrace __delay_cycles(void)
 
 void __delay(unsigned long cycles)
 {
-	cycles_t start = __delay_cycles();
+	cycles_t start;
+
+#ifdef CONFIG_ARCH_NEXELL
+	/* TIMER0 is 32 bits. CNTVCT may not advance on this platform. */
+	if (unlikely(s5p6818_counter_rate)) {
+		u32 begin = arch_timer_read_counter();
+
+		while ((u32)(arch_timer_read_counter() - begin) < cycles)
+			cpu_relax();
+		return;
+	}
+#endif
+	start = __delay_cycles();
 
 	if (alternative_has_cap_unlikely(ARM64_HAS_WFXT)) {
 		u64 end = start + cycles;

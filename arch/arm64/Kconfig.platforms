@@ -249,6 +249,13 @@ config ARCH_MVEBU
 	   - Armada 8K SoC Family
 	   - 98DX2530 SoC Family
 
+config ARCH_NEXELL
+	bool "Nexell S5P6818 experimental single-core support"
+	select CLKSRC_MMIO
+	help
+	  Early KING6818 support using the peripheral timer in place
+	  of the architected counter. Boot with only CPU0 in the DT.
+
 menuconfig ARCH_NXP
 	bool "NXP SoC support"
 

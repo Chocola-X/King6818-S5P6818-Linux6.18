@@ -882,8 +882,16 @@ static void __init arch_timer_banner(void)
 		(arch_timer_uses_ppi == ARCH_TIMER_VIRT_PPI) ? "virt" : "phys");
 }
 
+#ifdef CONFIG_ARCH_NEXELL
+u32 s5p6818_counter_rate __ro_after_init;
+#endif
+
 u32 arch_timer_get_rate(void)
 {
+#ifdef CONFIG_ARCH_NEXELL
+	if (s5p6818_counter_rate)
+		return s5p6818_counter_rate;
+#endif
 	return arch_timer_rate;
 }
 
