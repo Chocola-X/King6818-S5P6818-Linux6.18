@@ -505,6 +505,13 @@ config KHADAS_MCU_FAN_THERMAL
 	  If you say yes here you get support for the FAN controlled
 	  by the Microcontroller found on the Khadas VIM boards.
 
+config S5P6818_TMU
+	tristate "Nexell S5P6818 TMU0 sensor"
+	depends on ARCH_NEXELL && THERMAL_OF
+	help
+	  Poll the on-die temperature sensor on S5P6818 using the
+	  factory single-point calibration and the thermal framework.
+
 config LOONGSON2_THERMAL
 	tristate "Loongson-2 SoC series thermal driver"
 	depends on LOONGARCH || COMPILE_TEST

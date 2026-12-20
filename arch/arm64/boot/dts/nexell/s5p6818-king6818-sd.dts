@@ -29,3 +29,32 @@
 	/* No write protect switch on the microSD slot (as in the 4.4 DT). */
 	disable-wp;
 };
+
+/ {
+	soc {
+		tmu0: thermal-sensor@c0096000 {
+			compatible = "nexell,s5p6818-tmu0";
+			reg = <0xc0096000 0x100>, <0xc0011130 4>;
+			reg-names = "tmu", "sense";
+			clocks = <&pclk>;
+			clock-names = "tmu_apbif";
+			#thermal-sensor-cells = <0>;
+		};
+	};
+
+	thermal-zones {
+		cpu0-thermal {
+			thermal-sensors = <&tmu0>;
+			polling-delay = <1000>;
+			polling-delay-passive = <500>;
+
+			trips {
+				cpu-critical {
+					temperature = <95000>;
+					hysteresis = <5000>;
+					type = "critical";
+				};
+			};
+		};
+	};
+};
