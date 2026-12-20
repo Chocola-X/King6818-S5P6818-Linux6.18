@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+
+/ {
+	model = "KING6818 2G SD network lab";
+	compatible = "king,king6818", "nexell,s5p6818";
+	#address-cells = <1>;
+	#size-cells = <1>;
+	interrupt-parent = <&gic>;
+
+	aliases {
+		ethernet0 = &gmac;
+		serial0 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	/* Keep the secure firmware hole from the working 2 GiB layout. */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x3db00000>, <0x80000000 0x40000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		framebuffer@46000000 {
+			reg = <0x46000000 0x00800000>;
+			no-map;
+		};
+	};
+
+	/* No cross-cluster TLB invalidation until the CCI workaround is audited. */
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0>;
+			enable-method = "psci";
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-0.2";
+		method = "smc";
+	};
+
+	pclk: clock-pclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <200000000>;
+	};
+
+	uclk: clock-uart {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <153598500>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		gic: interrupt-controller@c0009000 {
+			compatible = "arm,gic-400";
+			interrupt-controller;
+			#address-cells = <0>;
+			#interrupt-cells = <3>;
+			reg = <0xc0009000 0x1000>, <0xc000a000 0x100>;
+		};
+
+		uart0: serial@c00a1000 {
+			compatible = "nexell,s5p6818-uart";
+			reg = <0xc00a1000 0x1000>;
+			interrupts = <GIC_SPI 7 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&uclk>, <&uclk>;
+			clock-names = "uart", "clk_uart_baud0";
+		};
+
+		timer@c0017000 {
+			compatible = "nexell,s5p6818-timer";
+			reg = <0xc0017000 0x1000>;
+			interrupts = <GIC_SPI 24 IRQ_TYPE_EDGE_RISING>;
+			clock-frequency = <200000000>;
+		};
+
+		gmac: ethernet@c0060000 {
+			compatible = "king,king6818-gmac";
+			reg = <0xc0060000 0x2000>, <0xc001e000 0x1000>,
+			      <0xc00c8000 0x1000>, <0xc0012008 0x4>;
+			reg-names = "mac", "gpioe", "clkgen10", "reset2";
+			interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "macirq";
+			clocks = <&pclk>;
+			clock-names = "stmmaceth";
+			phy-mode = "rgmii";
+			phy-handle = <&phy4>;
+			local-mac-address = [16 2e 6f 60 da 9c];
+
+			mdio {
+				compatible = "snps,dwmac-mdio";
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				phy4: ethernet-phy@4 {
+					reg = <4>;
+				};
+			};
+		};
+	};
+};
