@@ -3,6 +3,7 @@
  * Nexell 4.4 clk-s5pxx18-pll and S5P6818 manual 4.9.1.1, 4.9.1.4.
  * Voltage limits are specific to the measured IDS=11 RO=100 sample.
  */
+#include <linux/bitrev.h>
 #include <linux/cpufreq.h>
 #include <linux/i2c-algo-bit.h>
 #include <linux/iopoll.h>
@@ -18,6 +19,10 @@
 #define ARM_1200 30 /* DCDC2: 600 mV + 20 mV per step */
 
 static void __iomem *clk;
+/* Stock ceiling. Restrict to 1200 at load time to avoid voltage changes. */
+static unsigned int max_mhz = 1400;
+module_param(max_mhz, uint, 0444);
+MODULE_PARM_DESC(max_mhz, "KING6818 maximum in MHz (1200 or 1400)");
 static bool lab;
 module_param(lab, bool, 0400);
 MODULE_PARM_DESC(lab, "Allow temporary ASV group 1 voltage tests via boost");
@@ -70,6 +75,16 @@ static int axp_read(u8 reg)
 	return ret ? ret : val.byte;
 }
 
+static ssize_t dcdc2_mv_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	int code = axp_read(0x22);
+
+	if (code < 0)
+		return code;
+	return sysfs_emit(buf, "%d\n", 600 + (code & 63) * 20);
+}
+static DEVICE_ATTR_RO(dcdc2_mv);
+
 static int rail(u8 code)
 {
 	union i2c_smbus_data data = { .byte = code };
@@ -78,14 +93,14 @@ static int rail(u8 code)
 
 	if (old == code)
 		return 0;
-	if (!lab || old < ARM_1200 || old > 34 || code < ARM_1200 || code > 34)
+	if (old < ARM_1200 || old > 34 || code < ARM_1200 || code > 34)
 		return -EIO;
 	ret = i2c_smbus_xfer(&bus, 0x34, 0, I2C_SMBUS_WRITE, 0x22,
 			     I2C_SMBUS_BYTE_DATA, &data);
 	usleep_range(2000, 2500);
 	if (ret || axp_read(0x22) != code || axp_read(0x22) != code)
 		return -EIO;
-	pr_info("king6818: DCDC2 readback %u mV\n", 600 + code * 20);
+	pr_debug("king6818: DCDC2 readback %u mV\n", 600 + code * 20);
 	return 0;
 }
 
@@ -100,9 +115,11 @@ static int update_pll(u32 word)
 
 static int set_pll(unsigned int khz)
 {
-	u32 s = khz < 600000 ? 2 : 1;
+	/* S5P6818 PLL0/1 uses P=6,S=0 above 1.2 GHz. */
+	u32 p = khz > 1200000 ? 6 : 3;
+	u32 s = khz > 1200000 ? 0 : (khz < 600000 ? 2 : 1);
 	u32 m = khz / (s == 2 ? 2000 : 4000);
-	u32 pms = (3 << 18) | (m << 8) | s;
+	u32 pms = (p << 18) | (m << 8) | s;
 	unsigned long flags;
 	int ret;
 
@@ -140,31 +157,33 @@ static int target(struct cpufreq_policy *policy, unsigned int index)
 {
 	unsigned int f = rates[index].frequency;
 	unsigned int old = get_rate(0);
+	/* ASV row 1 at 1300/1400 MHz rounded up to 20 mV steps. */
 	u8 code = f == 1400000 ? 34 : f == 1300000 ? 32 : ARM_1200;
 	int ret;
 
 	if (!old)
 		return -EIO;
-	if (f > 1200000) {
+	if (f > old && f > 1200000) {
 		struct thermal_zone_device *tz = thermal_zone_get_zone_by_name("cpu0-thermal");
 		int temp;
 
-		if (!lab || IS_ERR(tz) || thermal_zone_get_temp(tz, &temp) || temp >= 60000)
+		if (IS_ERR(tz) || thermal_zone_get_temp(tz, &temp) ||
+		    temp <= 0 || temp >= 60000)
 			return -EAGAIN;
 	}
-	if (f > old && lab && rail(code))
+	if (f > old && f > 1200000 && rail(code))
 		return -EIO;
 	ret = set_pll(f);
 	if (ret || get_rate(0) != f)
 		return -EIO;
-	if (lab && f < old && rail(code))
+	if (old > 1200000 && f < old && rail(code))
 		pr_err("king6818: failed to restore DCDC2 after downclock\n");
 	return 0;
 }
 
 static int king_init(struct cpufreq_policy *policy)
 {
-	cpufreq_generic_init(policy, rates, lab ? 5000000 : 500000);
+	cpufreq_generic_init(policy, rates, 5000000);
 	return 0;
 }
 
@@ -180,14 +199,27 @@ static struct cpufreq_driver king_driver = {
 
 static void king_restore(void)
 {
-	if (!set_pll(800000) && get_rate(0) == 800000 && lab && rail(ARM_1200))
+	if (!set_pll(800000) && get_rate(0) == 800000 && rail(ARM_1200))
 		pr_err("king6818: DCDC2 restore failed\n");
 }
 
 static int king_probe(struct platform_device *pdev)
 {
-	void __iomem *gpio, *uart, *sd;
+	void __iomem *gpio, *uart, *sd, *ecid;
+	u32 bin, fused;
 	int i, ret;
+
+	if (max_mhz != 1200 && max_mhz != 1400)
+		return -EINVAL;
+	/* Same IDS/RO bit order as nxp_cpu_id_ecid and s5p6818-cpufreq.h. */
+	ecid = ioremap(0xc0067000, 12);
+	if (!ecid)
+		return -ENOMEM;
+	bin = readl(ecid + 4);
+	fused = readl(ecid + 8) & 1;
+	iounmap(ecid);
+	if (fused || bitrev8(bin >> 16) != 11 || bitrev8(bin >> 24) != 100)
+		return dev_err_probe(&pdev->dev, -ENODEV, "untested ASV sample\n");
 
 	clk = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(clk))
@@ -228,12 +260,17 @@ static int king_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, -EIO, "expected AXP228 DCDC2 1200 mV\n");
 	}
 	dev_info(&pdev->dev, "AXP228 DCDC2 1200 mV, PLL1 800 MHz, lab=%d\n", lab);
-	for (i = 0; i < (lab ? 11 : 9); i++) {
+	for (i = 0; i <= (max_mhz - 400) / 100; i++) {
 		rates[i].frequency = 400000 + i * 100000;
-		rates[i].flags = i >= 9 ? CPUFREQ_BOOST_FREQ : 0;
+		rates[i].flags = lab && i >= 9 ? CPUFREQ_BOOST_FREQ : 0;
 	}
 	rates[i].frequency = CPUFREQ_TABLE_END;
-	ret = cpufreq_register_driver(&king_driver);
+	ret = device_create_file(&pdev->dev, &dev_attr_dcdc2_mv);
+	if (!ret) {
+		ret = cpufreq_register_driver(&king_driver);
+		if (ret)
+			device_remove_file(&pdev->dev, &dev_attr_dcdc2_mv);
+	}
 	if (ret)
 		i2c_del_adapter(&bus);
 	return ret;
@@ -241,6 +278,7 @@ static int king_probe(struct platform_device *pdev)
 
 static void king_remove(struct platform_device *pdev)
 {
+	device_remove_file(&pdev->dev, &dev_attr_dcdc2_mv);
 	cpufreq_unregister_driver(&king_driver);
 	king_restore();
 	i2c_del_adapter(&bus);
