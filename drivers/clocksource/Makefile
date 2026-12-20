@@ -63,7 +63,8 @@ obj-$(CONFIG_RDA_TIMER)		+= timer-rda.o
 obj-$(CONFIG_REALTEK_OTTO_TIMER)	+= timer-rtl-otto.o
 
 obj-$(CONFIG_ARC_TIMERS)		+= arc_timer.o
-obj-$(CONFIG_ARCH_NEXELL)		+= timer-s5p6818.o king6818-trial.o
+obj-$(CONFIG_ARCH_NEXELL)		+= timer-s5p6818.o
+obj-$(CONFIG_KING6818_TRIAL)		+= king6818-trial.o
 obj-$(CONFIG_ARM_ARCH_TIMER)		+= arm_arch_timer.o
 obj-$(CONFIG_ARM_ARCH_TIMER)		+= arm_arch_timer_mmio.o
 obj-$(CONFIG_ARM_GLOBAL_TIMER)		+= arm_global_timer.o

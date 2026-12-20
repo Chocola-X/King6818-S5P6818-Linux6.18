@@ -784,3 +784,11 @@ config NXP_STM_TIMER
           s32g NXP platform series.
 
 endmenu
+
+config KING6818_TRIAL
+	bool "KING6818 temporary network trial watchdog"
+	depends on ARCH_NEXELL
+	help
+	  Only for the timed SD experiment. This requests an emergency
+	  restart after 180 seconds unless explicitly confirmed.
+	  Leave disabled for normal boots and writable filesystems.

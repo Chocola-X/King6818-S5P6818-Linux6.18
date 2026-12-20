@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "s5p6818-king6818.dts"
+
+/ {
+	model = "KING6818 2G Debian SD";
+	chosen {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/* Fixed scanout inherited from the SD U-Boot HDMI720P60 preset. */
+		framebuffer@46000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x46000000 0x384000>;
+			width = <1280>;
+			height = <720>;
+			stride = <5120>;
+			format = "a8r8g8b8";
+			status = "okay";
+		};
+	};
+
+	soc {
+		/delete-node/ watchdog@c0019000;
+	};
+};
+
+&sd {
+	/* No write protect switch on the microSD slot (as in the 4.4 DT). */
+	disable-wp;
+};
