@@ -45,6 +45,24 @@ static int sdhc2_start(void __iomem *clk)
 	return release_reset(41);
 }
 
+/* RP4418-6818BV03 R3 routes GPIOB8 to GL850G RESET#.
+ * Leaving B8 floating keeps both downstream USB-A sockets disconnected.
+ */
+static int hub_reset(struct platform_device *pdev)
+{
+	void __iomem *b = devm_platform_ioremap_resource(pdev, 2);
+
+	if (IS_ERR(b))
+		return PTR_ERR(b);
+	update(b, BIT(8), 0);
+	update(b + 0x20, GENMASK(17, 16), 0);
+	update(b + 4, 0, BIT(8));
+	msleep(20);
+	update(b, 0, BIT(8));
+	msleep(100);
+	return (readl(b + 0x18) & BIT(8)) ? 0 : -EIO;
+}
+
 static int usb_start(void __iomem *clk, struct platform_device *pdev)
 {
 	void __iomem *phy = devm_platform_ioremap_resource(pdev, 1);
@@ -69,7 +87,7 @@ static int usb_start(void __iomem *clk, struct platform_device *pdev)
 	udelay(10);
 	update(phy, 0, GENMASK(21, 20));
 	update(phy, 0, GENMASK(19, 17));
-	return 0;
+	return hub_reset(pdev);
 }
 
 static int vr_start(void __iomem *clk)
