@@ -373,6 +373,12 @@ static inline void flush_tlb_mm(struct mm_struct *mm)
 {
 	unsigned long asid;
 
+	if (IS_ENABLED(CONFIG_ARM64_WORKAROUND_CCI400_DVMV7)) {
+		flush_tlb_all();
+		mmu_notifier_arch_invalidate_secondary_tlbs(mm, 0, -1UL);
+		return;
+	}
+
 	dsb(ishst);
 	asid = __TLBI_VADDR(0, ASID(mm));
 	__tlbi(aside1is, asid);
@@ -385,6 +391,11 @@ static inline void __flush_tlb_page_nosync(struct mm_struct *mm,
 					   unsigned long uaddr)
 {
 	unsigned long addr;
+
+	if (IS_ENABLED(CONFIG_ARM64_WORKAROUND_CCI400_DVMV7)) {
+		flush_tlb_mm(mm);
+		return;
+	}
 
 	dsb(ishst);
 	addr = __TLBI_VADDR(uaddr, ASID(mm));
@@ -534,7 +545,8 @@ static inline void __flush_tlb_range_nosync(struct mm_struct *mm,
 	end = round_up(end, stride);
 	pages = (end - start) >> PAGE_SHIFT;
 
-	if (__flush_tlb_range_limit_excess(start, end, pages, stride)) {
+	if (IS_ENABLED(CONFIG_ARM64_WORKAROUND_CCI400_DVMV7) ||
+	    __flush_tlb_range_limit_excess(start, end, pages, stride)) {
 		flush_tlb_mm(mm);
 		return;
 	}
@@ -583,7 +595,8 @@ static inline void flush_tlb_kernel_range(unsigned long start, unsigned long end
 	end = round_up(end, stride);
 	pages = (end - start) >> PAGE_SHIFT;
 
-	if (__flush_tlb_range_limit_excess(start, end, pages, stride)) {
+	if (IS_ENABLED(CONFIG_ARM64_WORKAROUND_CCI400_DVMV7) ||
+	    __flush_tlb_range_limit_excess(start, end, pages, stride)) {
 		flush_tlb_all();
 		return;
 	}
@@ -602,6 +615,11 @@ static inline void flush_tlb_kernel_range(unsigned long start, unsigned long end
 static inline void __flush_tlb_kernel_pgtable(unsigned long kaddr)
 {
 	unsigned long addr = __TLBI_VADDR(kaddr, 0);
+
+	if (IS_ENABLED(CONFIG_ARM64_WORKAROUND_CCI400_DVMV7)) {
+		flush_tlb_all();
+		return;
+	}
 
 	dsb(ishst);
 	__tlbi(vaae1is, addr);

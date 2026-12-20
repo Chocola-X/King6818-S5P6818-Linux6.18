@@ -461,3 +461,11 @@ config ARCH_ZYNQMP
 	  This enables support for Xilinx ZynqMP Family
 
 endmenu # "Platform selection"
+
+config ARM64_WORKAROUND_CCI400_DVMV7
+	bool "Use conservative TLB invalidation for S5P6818"
+	depends on ARCH_NEXELL
+	help
+	  For dedicated S5P6818 images, restrict ASIDs to eight bits and
+	  use global stage-1 invalidations across both clusters. The older
+	  DVM protocol cannot convey all AArch64 TLBI operands.

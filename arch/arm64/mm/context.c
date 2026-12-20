@@ -400,7 +400,8 @@ arch_initcall(asids_update_limit);
 
 static int asids_init(void)
 {
-	asid_bits = get_cpu_asid_bits();
+	asid_bits = IS_ENABLED(CONFIG_ARM64_WORKAROUND_CCI400_DVMV7) ?
+		    8 : get_cpu_asid_bits();
 	atomic64_set(&asid_generation, ASID_FIRST_VERSION);
 	asid_map = bitmap_zalloc(NUM_USER_ASIDS, GFP_KERNEL);
 	if (!asid_map)
