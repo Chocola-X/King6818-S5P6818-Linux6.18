@@ -373,3 +373,14 @@ endmenu
 config ARM_KING6818_CPUFREQ
 	tristate "KING6818 shared PLL1 CPU frequency scaling"
 	depends on ARM64 && CPU_FREQ && OF && I2C_ALGOBIT
+
+config KING6818_OC_1500
+	bool "KING6818 1.5 GHz overclock (boost frequency)"
+	depends on ARM_KING6818_CPUFREQ
+	default n
+	help
+	  Enable 1.5 GHz as a boost frequency on the KING4418-6818 board.
+	  When disabled, the maximum frequency is 1.4 GHz (stock behavior).
+	  When enabled, 1.5 GHz appears as a boost frequency and is
+	  activated automatically at boot.  Runtime toggle via
+	  /sys/devices/system/cpu/cpufreq/boost.

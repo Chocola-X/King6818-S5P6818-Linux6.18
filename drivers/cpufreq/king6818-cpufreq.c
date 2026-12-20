@@ -17,12 +17,16 @@
 #define SCL BIT(15)
 #define SDA BIT(16)
 #define ARM_1200 30 /* DCDC2: 600 mV + 20 mV per step */
+#define ARM_1500 31 /* 1.5 GHz at 1.22 V (IDS=11 RO=100 sample) */
 
 static void __iomem *clk;
-/* Stock ceiling. Restrict to 1200 at load time to avoid voltage changes. */
+#ifdef CONFIG_KING6818_OC_1500
+static unsigned int max_mhz = 1500;
+#else
 static unsigned int max_mhz = 1400;
+#endif
 module_param(max_mhz, uint, 0444);
-MODULE_PARM_DESC(max_mhz, "KING6818 maximum in MHz (1200 or 1400)");
+MODULE_PARM_DESC(max_mhz, "KING6818 maximum in MHz (1200, 1400 or 1500)");
 static bool lab;
 module_param(lab, bool, 0400);
 MODULE_PARM_DESC(lab, "Allow temporary ASV group 1 voltage tests via boost");
@@ -93,7 +97,7 @@ static int rail(u8 code)
 
 	if (old == code)
 		return 0;
-	if (old < ARM_1200 || old > 34 || code < ARM_1200 || code > 34)
+	if (old < ARM_1200 || old > ARM_1500 || code < ARM_1200 || code > ARM_1500)
 		return -EIO;
 	ret = i2c_smbus_xfer(&bus, 0x34, 0, I2C_SMBUS_WRITE, 0x22,
 			     I2C_SMBUS_BYTE_DATA, &data);
@@ -151,14 +155,15 @@ static unsigned int get_rate(unsigned int cpu)
 	return 24000 * m / (p << s);
 }
 
-static struct cpufreq_frequency_table rates[12];
+static struct cpufreq_frequency_table rates[13];
 
 static int target(struct cpufreq_policy *policy, unsigned int index)
 {
 	unsigned int f = rates[index].frequency;
 	unsigned int old = get_rate(0);
-	/* ASV row 1 at 1300/1400 MHz rounded up to 20 mV steps. */
-	u8 code = f == 1400000 ? 34 : f == 1300000 ? 32 : ARM_1200;
+	/* ASV row 1 voltage curve, 20 mV steps: 1.16/1.18/1.20/1.22 V. */
+	static const u8 curve[] = {28, 29, 30, ARM_1500};
+	u8 code = f >= 1200000 ? curve[(f - 1200000) / 100000] : ARM_1200;
 	int ret;
 
 	if (!old)
@@ -209,7 +214,7 @@ static int king_probe(struct platform_device *pdev)
 	u32 bin, fused;
 	int i, ret;
 
-	if (max_mhz != 1200 && max_mhz != 1400)
+	if (max_mhz != 1200 && max_mhz != 1400 && max_mhz != 1500)
 		return -EINVAL;
 	/* Same IDS/RO bit order as nxp_cpu_id_ecid and s5p6818-cpufreq.h. */
 	ecid = ioremap(0xc0067000, 12);
@@ -259,21 +264,27 @@ static int king_probe(struct platform_device *pdev)
 		i2c_del_adapter(&bus);
 		return dev_err_probe(&pdev->dev, -EIO, "expected AXP228 DCDC2 1200 mV\n");
 	}
-	dev_info(&pdev->dev, "AXP228 DCDC2 1200 mV, PLL1 800 MHz, lab=%d\n", lab);
+	dev_info(&pdev->dev, "AXP228 DCDC2 1200 mV, PLL1 800 MHz, lab=%d, max=%u\n",
+		 lab, max_mhz);
 	for (i = 0; i <= (max_mhz - 400) / 100; i++) {
 		rates[i].frequency = 400000 + i * 100000;
-		rates[i].flags = lab && i >= 9 ? CPUFREQ_BOOST_FREQ : 0;
+		rates[i].flags = (lab && i >= 9) || i >= 11 ? CPUFREQ_BOOST_FREQ : 0;
 	}
 	rates[i].frequency = CPUFREQ_TABLE_END;
 	ret = device_create_file(&pdev->dev, &dev_attr_dcdc2_mv);
 	if (!ret) {
+#ifdef CONFIG_KING6818_OC_1500
+		king_driver.boost_enabled = true;
+#endif
 		ret = cpufreq_register_driver(&king_driver);
 		if (ret)
 			device_remove_file(&pdev->dev, &dev_attr_dcdc2_mv);
 	}
-	if (ret)
+	if (ret) {
 		i2c_del_adapter(&bus);
-	return ret;
+		return ret;
+	}
+	return 0;
 }
 
 static void king_remove(struct platform_device *pdev)
