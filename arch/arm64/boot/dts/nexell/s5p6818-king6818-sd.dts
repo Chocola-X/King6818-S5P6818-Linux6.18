@@ -26,6 +26,8 @@
 };
 
 &sd {
+	reg = <0xc0062000 0x1000>, <0xc00c5000 8>;
+	reg-names = "controller", "sdclk";
 	/* No write protect switch on the microSD slot (as in the 4.4 DT). */
 	disable-wp;
 };
@@ -53,6 +55,122 @@
 					temperature = <95000>;
 					hysteresis = <5000>;
 					type = "critical";
+				};
+			};
+		};
+	};
+};
+
+&cpu0 {
+	#cooling-cells = <2>;
+};
+
+/ {
+	aliases {
+		mmc1 = &emmc;
+	};
+
+	soc {
+		cpufreq@c0010000 {
+			compatible = "king,king6818-cpufreq";
+			reg = <0xc0010000 0x44>, <0xc001c000 0x28>,
+			      <0xc00a9000 8>;
+		};
+
+		emmc_clk: clock-controller@c00cd000 {
+			compatible = "king,king6818-sdhc2-clock";
+			reg = <0xc00cd000 0x10>;
+			#clock-cells = <0>;
+		};
+
+		emmc: mmc@c0069000 {
+			compatible = "nexell,s5p6818-dw-mshc";
+			reg = <0xc0069000 0x1000>;
+			interrupts = <GIC_SPI 45 IRQ_TYPE_EDGE_RISING>;
+			clocks = <&emmc_clk>, <&emmc_clk>;
+			clock-names = "biu", "ciu";
+			max-frequency = <25000000>;
+			bus-width = <4>;
+			fifo-depth = <32>;
+			no-sd;
+			no-sdio;
+			no-1-8-v;
+			non-removable;
+			king,read-only;
+			nexell,drive_shift = <3>;
+			nexell,sample_shift = <2>;
+		};
+
+		usb_clk: clock-controller@c006b000 {
+			compatible = "king,king6818-usb-clock";
+			reg = <0xc006b000 0x10>, <0xc0011014 0x14>;
+			#clock-cells = <0>;
+		};
+
+		usb@c0030000 {
+			compatible = "generic-ehci";
+			reg = <0xc0030000 0x10000>;
+			interrupts = <GIC_SPI 50 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&usb_clk>;
+		};
+
+		usb@c0020000 {
+			compatible = "generic-ohci";
+			reg = <0xc0020000 0x10000>;
+			interrupts = <GIC_SPI 50 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&usb_clk>;
+		};
+
+		vr_clk: clock-controller@c00c3000 {
+			compatible = "king,king6818-vr-clock";
+			reg = <0xc00c3000 4>;
+			#clock-cells = <0>;
+		};
+
+		gpu@c0070000 {
+			compatible = "arm,mali-400";
+			reg = <0xc0070000 0x10000>;
+			clocks = <&vr_clk>, <&vr_clk>;
+			clock-names = "bus", "core";
+			interrupts = <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "gp", "gpmmu", "pp0", "ppmmu0",
+					  "pp1", "ppmmu1", "pp2", "ppmmu2",
+					  "pp3", "ppmmu3", "pmu";
+		};
+	};
+
+	thermal-zones {
+		cpu0-thermal {
+			trips {
+				warm: cpu-warm {
+					temperature = <70000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+				hot: cpu-hot {
+					temperature = <85000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&warm>;
+					cooling-device = <&cpu0 2 4>;
+				};
+				map1 {
+					trip = <&hot>;
+					cooling-device = <&cpu0 6 8>;
 				};
 			};
 		};
