@@ -68,7 +68,7 @@ static int nx_periodic(struct clock_event_device *evt)
 static struct clock_event_device nx_event = {
 	.name = "s5p6818-timer1",
 	.features = CLOCK_EVT_FEAT_PERIODIC,
-	.rating = 250,
+	.rating = 50, /* Below dummy_timer so timer1 broadcasts ticks. */
 	.set_state_shutdown = nx_shutdown,
 	.set_state_periodic = nx_periodic,
 };
@@ -108,7 +108,8 @@ static int __init nx_init(struct device_node *np)
 	arch_timer_read_counter = nx_count;
 	s5p6818_counter_rate = rate;
 
-	ret = request_irq(irq, nx_irq, IRQF_TIMER, "s5p6818-timer1", &nx_event);
+	ret = request_irq(irq, nx_irq, IRQF_TIMER | IRQF_NOBALANCING,
+			  "s5p6818-timer1", &nx_event);
 	if (ret)
 		panic("S5P6818 timer IRQ unavailable: %d", ret);
 	nx_event.cpumask = cpumask_of(0);
