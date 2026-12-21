@@ -86,7 +86,7 @@
 		emmc: mmc@c0069000 {
 			compatible = "nexell,s5p6818-dw-mshc";
 			reg = <0xc0069000 0x1000>;
-			interrupts = <GIC_SPI 45 IRQ_TYPE_EDGE_RISING>;
+			interrupts = <GIC_SPI 45 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&emmc_clk>, <&emmc_clk>;
 			clock-names = "biu", "ciu";
 			max-frequency = <25000000>;
