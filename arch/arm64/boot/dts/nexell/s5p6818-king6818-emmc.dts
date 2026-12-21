@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "s5p6818-king6818-sd.dts"
+
+/ {
+	model = "KING6818 2G Debian eMMC";
+};
+
+/* The standalone U-Boot initializes SDHC2, not the microSD slot. */
+&sd {
+	status = "disabled";
+};
+
+&emmc {
+	/delete-property/ king,read-only;
+	disable-wp;
+};
+
+&{/soc/cpufreq@c0010000} {
+	king,emmc-boot;
+};

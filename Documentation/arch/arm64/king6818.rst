@@ -1,0 +1,45 @@
+.. SPDX-License-Identifier: GPL-2.0-only
+
+KING6818 2 GiB (S5P6818)
+========================
+
+This board port targets Linux 6.18.68 and the two-rank DDR3 KING6818.
+The board owner reported successful software restarts from both microSD
+and eMMC with this configuration. The standalone eMMC DT below replaces
+the equivalent property edits formerly performed by the image builder.
+
+Build from the kernel source directory with an AArch64 cross toolchain::
+
+    export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+    make O=build king6818_defconfig
+    make O=build LOCALVERSION= -j8 Image modules nexell/s5p6818-king6818-sd.dtb
+
+For an eMMC root, start with the same defconfig and build the clock driver
+into the kernel before compiling. There is no initramfs to load it from::
+
+    scripts/config --file build/.config --enable KING6818_CLOCKS
+    make O=build olddefconfig
+    make O=build LOCALVERSION= -j8 Image modules nexell/s5p6818-king6818-emmc.dtb
+
+Use the matching modules and board firmware. Both U-Boot variants expect
+Image and king6818.dtb in partition 1. The SD build boots from SDHC0
+(PARTUUID 68181301-02) and marks the eMMC read-only. The eMMC build boots
+from SDHC2 (68181302-02) and disables the uninitialized SD slot.
+Firmware initializes DDR, the display, clocks and pins. Its boot arguments
+include maxcpus=1. Board userspace brings up the other CPUs in two stages.
+
+Restart and clock constraints
+-----------------------------
+
+* SDHC0 and SDHC2 use level-high interrupts. On SDHC0 a multi-block write
+  stalled with DATA_OVER asserted in MINTSTS (0x8) in edge mode. Replaying
+  the pending interrupt released the write and the blocked ext4 journal.
+* The external connectors use the GL850G hub on EHCI. Removing suspended
+  OHCI stalled the board. Keep OHCI disabled and USB autosuspend off.
+* The optional 1500 MHz boost applies to the tested IDS=11, RO=100 sample.
+  Userspace enables it after networking and SSH are ready. Before shutdown
+  it switches to userspace, drops to at most 800 MHz, disables boost and
+  checks DCDC2 at 1200 mV. Keep the firmware PSCI reset path.
+* For the original 1400 MHz voltage table, set the king6818_cpufreq module
+  parameter max_mhz=1400 or disable CONFIG_KING6818_OC_1500. Simply disabling
+  runtime boost retains the lower voltage table for this sample.

@@ -19,6 +19,7 @@ ARM64 Architecture
     gcs
     hugetlbpage
     kdump
+    king6818
     legacy_instructions
     memory
     memory-tagging-extension
