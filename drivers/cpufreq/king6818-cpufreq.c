@@ -97,7 +97,7 @@ static int rail(u8 code)
 
 	if (old == code)
 		return 0;
-	if (old < ARM_1200 || old > ARM_1500 || code < ARM_1200 || code > ARM_1500)
+	if (old < ARM_1200 || old > 34 || code < ARM_1200 || code > 34)
 		return -EIO;
 	ret = i2c_smbus_xfer(&bus, 0x34, 0, I2C_SMBUS_WRITE, 0x22,
 			     I2C_SMBUS_BYTE_DATA, &data);
@@ -157,13 +157,21 @@ static unsigned int get_rate(unsigned int cpu)
 
 static struct cpufreq_frequency_table rates[13];
 
+/* Use a monotonic rail. Keep the boot voltage through 1400 MHz on the
+ * tested OC sample. Stock builds use the original ASV voltages.
+ */
+static u8 voltage_code(unsigned int khz)
+{
+	if (max_mhz == 1500)
+		return khz == 1500000 ? ARM_1500 : ARM_1200;
+	return khz == 1400000 ? 34 : khz == 1300000 ? 32 : ARM_1200;
+}
+
 static int target(struct cpufreq_policy *policy, unsigned int index)
 {
 	unsigned int f = rates[index].frequency;
 	unsigned int old = get_rate(0);
-	/* ASV row 1 voltage curve, 20 mV steps: 1.16/1.18/1.20/1.22 V. */
-	static const u8 curve[] = {28, 29, 30, ARM_1500};
-	u8 code = f >= 1200000 ? curve[(f - 1200000) / 100000] : ARM_1200;
+	u8 code = voltage_code(f);
 	int ret;
 
 	if (!old)
@@ -214,7 +222,8 @@ static int king_probe(struct platform_device *pdev)
 	u32 bin, fused;
 	int i, ret;
 
-	if (max_mhz != 1200 && max_mhz != 1400 && max_mhz != 1500)
+	if (max_mhz != 1200 && max_mhz != 1400 &&
+	    !(IS_ENABLED(CONFIG_KING6818_OC_1500) && max_mhz == 1500))
 		return -EINVAL;
 	/* Same IDS/RO bit order as nxp_cpu_id_ecid and s5p6818-cpufreq.h. */
 	ecid = ioremap(0xc0067000, 12);
@@ -273,9 +282,8 @@ static int king_probe(struct platform_device *pdev)
 	rates[i].frequency = CPUFREQ_TABLE_END;
 	ret = device_create_file(&pdev->dev, &dev_attr_dcdc2_mv);
 	if (!ret) {
-#ifdef CONFIG_KING6818_OC_1500
-		king_driver.boost_enabled = true;
-#endif
+		/* Keep boost off until userspace has confirmed network startup. */
+		king_driver.boost_enabled = false;
 		ret = cpufreq_register_driver(&king_driver);
 		if (ret)
 			device_remove_file(&pdev->dev, &dev_attr_dcdc2_mv);

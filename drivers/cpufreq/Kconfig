@@ -382,5 +382,5 @@ config KING6818_OC_1500
 	  Enable 1.5 GHz as a boost frequency on the KING4418-6818 board.
 	  When disabled, the maximum frequency is 1.4 GHz (stock behavior).
 	  When enabled, 1.5 GHz appears as a boost frequency and is
-	  activated automatically at boot.  Runtime toggle via
+	  enabled by KING6818 userspace after network startup. Toggle via
 	  /sys/devices/system/cpu/cpufreq/boost.
