@@ -247,13 +247,14 @@ static int king_probe(struct platform_device *pdev)
 	if (readl(clk + 8) != 0x100cc801 || get_rate(0) != 800000 ||
 	    readl(clk + 0x20) != 0x601 || readl(clk + 0x3c) != 0x601)
 		return -EINVAL;
-	sd = ioremap(0xc00c5004, 4);
+	sd = ioremap(device_property_read_bool(&pdev->dev, "king,emmc-boot") ?
+		     0xc00cd004 : 0xc00c5004, 4);
 	if (!sd)
 		return -ENOMEM;
 	ret = readl(sd) == 0x60 ? 0 : -EINVAL;
 	iounmap(sd);
 	if (ret)
-		return dev_err_probe(&pdev->dev, ret, "SD0 must use PLL0/4\n");
+		return dev_err_probe(&pdev->dev, ret, "boot MMC must use PLL0/4\n");
 	if (readl(uart + 4) == 0x1e4)
 		writel(0x1e0, uart + 4);
 	if (readl(uart + 4) != 0x1e0)
