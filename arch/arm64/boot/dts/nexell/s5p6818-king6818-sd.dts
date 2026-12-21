@@ -116,6 +116,8 @@
 		};
 
 		usb@c0020000 {
+			/* The external ports use the GL850G on EHCI. */
+			status = "disabled";
 			compatible = "generic-ohci";
 			reg = <0xc0020000 0x10000>;
 			interrupts = <GIC_SPI 50 IRQ_TYPE_LEVEL_HIGH>;
