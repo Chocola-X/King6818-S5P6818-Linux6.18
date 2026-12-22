@@ -3,6 +3,7 @@
 
 / {
 	model = "KING6818 2G Debian SD";
+	king,pro6818-usb-power;
 	chosen {
 		#address-cells = <1>;
 		#size-cells = <1>;

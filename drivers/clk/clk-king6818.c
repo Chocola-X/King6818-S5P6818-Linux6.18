@@ -45,8 +45,8 @@ static int sdhc2_start(void __iomem *clk)
 	return release_reset(41);
 }
 
-/* RP4418-6818BV03 R3 routes GPIOB8 to GL850G RESET#.
- * Leaving B8 floating keeps both downstream USB-A sockets disconnected.
+/* Preserve the tested B8 pulse for the external ports. On PRO6818
+ * the board setup also releases C28 before this clock is probed.
  */
 static int hub_reset(struct platform_device *pdev)
 {

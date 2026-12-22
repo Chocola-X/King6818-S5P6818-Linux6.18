@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Early PRO4418-6818B power handoff for the soldered RTL8723BU. */
+#include <linux/delay.h>
+#include <linux/init.h>
+#include <linux/io.h>
+#include <linux/of.h>
+
+#define OUT		0x00
+#define OE		0x04
+#define PAD		0x18
+#define MUX_HI		0x24
+#define PULL_EN		0x60
+#define PULL_OVERRIDE	0x64
+
+#define ALIVE_GATE	0x00
+#define ALIVE_OE_CLR	0x74
+#define ALIVE_OE_SET	0x78
+#define ALIVE_OE	0x7c
+#define ALIVE_PULL_SET	0x84
+#define ALIVE_PULL	0x88
+#define ALIVE_OUT_CLR	0x8c
+#define ALIVE_OUT_SET	0x90
+#define ALIVE_OUT	0x94
+#define ALIVE_IN	0x11c
+
+static void __init output(void __iomem *bank, unsigned int pin,
+			  unsigned int mux, bool high)
+{
+	u32 bit = BIT(pin), shift = (pin - 16) * 2;
+	u32 val = readl(bank + OUT);
+
+	writel(high ? val | bit : val & ~bit, bank + OUT);
+	writel((readl(bank + MUX_HI) & ~(3U << shift)) |
+	       (mux << shift), bank + MUX_HI);
+	writel(readl(bank + PULL_EN) & ~bit, bank + PULL_EN);
+	writel(readl(bank + PULL_OVERRIDE) | bit, bank + PULL_OVERRIDE);
+	writel(readl(bank + OE) | bit, bank + OE);
+}
+
+static void __init snapshot(const char *stage, void __iomem *a,
+			    void __iomem *b, void __iomem *c)
+{
+	pr_info("king-usb %s ALIVE oe=%#x out=%#x in=%#x pull=%#x\n",
+		stage, readl(a + ALIVE_OE), readl(a + ALIVE_OUT),
+		readl(a + ALIVE_IN), readl(a + ALIVE_PULL));
+	pr_info("king-usb %s B24=%u C27=%u C28=%u B8=%u\n", stage,
+		!!(readl(b + PAD) & BIT(24)), !!(readl(c + PAD) & BIT(27)),
+		!!(readl(c + PAD) & BIT(28)), !!(readl(b + PAD) & BIT(8)));
+}
+
+/* Run before driver probing: GPIOC is later shared by CPU I2C and SDHC2.
+ * Neither of those drivers can safely race a GPIOC read-modify-write.
+ */
+static int __init king6818_usb_power(void)
+{
+	void __iomem *a, *b, *c;
+	u32 gate;
+	int ret = -ENOMEM;
+
+	if (!of_machine_is_compatible("king,king6818") ||
+	    !of_property_read_bool(of_root, "king,pro6818-usb-power"))
+		return 0;
+
+	a = ioremap(0xc0010800, 0x120);
+	b = ioremap(0xc001b000, 0x68);
+	c = ioremap(0xc001c000, 0x68);
+	if (!a || !b || !c)
+		goto out;
+
+	snapshot("handoff", a, b, c);
+	gate = readl(a + ALIVE_GATE);
+	writel(gate | BIT(0), a + ALIVE_GATE);
+	/* Match the working vendor boot: ALIVE2 is pulled up, not driven.
+	 * The other two lines are high in rpdzkj_sysfs_probe().
+	 */
+	writel(BIT(2) | BIT(3) | BIT(5), a + ALIVE_PULL_SET);
+	writel(BIT(3) | BIT(5), a + ALIVE_OUT_SET);
+	writel(BIT(3) | BIT(5), a + ALIVE_OE_SET);
+	writel(BIT(2), a + ALIVE_OE_CLR);
+	writel(BIT(2), a + ALIVE_OUT_CLR);
+	writel(gate, a + ALIVE_GATE);
+
+	output(c, 27, 1, true);		/* 5 V enable */
+	output(b, 24, 1, false);	/* Q44, active low */
+	msleep(20);
+	output(c, 28, 0, true);		/* GL850G RESET# */
+	msleep(100);
+	snapshot("ready", a, b, c);
+	ret = 0;
+out:
+	if (c)
+		iounmap(c);
+	if (b)
+		iounmap(b);
+	if (a)
+		iounmap(a);
+	return ret;
+}
+arch_initcall(king6818_usb_power);

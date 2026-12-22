@@ -3,6 +3,7 @@
 
 / {
 	model = "KING6818 2G Debian eMMC";
+	/delete-property/ king,pro6818-usb-power;
 };
 
 /* The standalone U-Boot initializes SDHC2, not the microSD slot. */
