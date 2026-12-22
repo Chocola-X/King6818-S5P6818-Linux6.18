@@ -70,14 +70,19 @@ static int __init king6818_usb_power(void)
 	snapshot("handoff", a, b, c);
 	gate = readl(a + ALIVE_GATE);
 	writel(gate | BIT(0), a + ALIVE_GATE);
-	/* Match the working vendor boot: ALIVE2 is pulled up, not driven.
-	 * The other two lines are high in rpdzkj_sysfs_probe().
+	/* Do not drop U24 EN between U-Boot and the EHCI probe. Legacy
+	 * firmware leaves ALIVE2 as an input; keep its pull-up in that case.
 	 */
-	writel(BIT(2) | BIT(3) | BIT(5), a + ALIVE_PULL_SET);
+	if (readl(a + ALIVE_OE) & readl(a + ALIVE_OUT) & BIT(2)) {
+		pr_info("king-usb preserving U-Boot ALIVE2 high output\n");
+	} else {
+		writel(BIT(2), a + ALIVE_PULL_SET);
+		writel(BIT(2), a + ALIVE_OE_CLR);
+		writel(BIT(2), a + ALIVE_OUT_CLR);
+	}
+	writel(BIT(3) | BIT(5), a + ALIVE_PULL_SET);
 	writel(BIT(3) | BIT(5), a + ALIVE_OUT_SET);
 	writel(BIT(3) | BIT(5), a + ALIVE_OE_SET);
-	writel(BIT(2), a + ALIVE_OE_CLR);
-	writel(BIT(2), a + ALIVE_OUT_CLR);
 	writel(gate, a + ALIVE_GATE);
 
 	output(c, 27, 1, true);		/* 5 V enable */
