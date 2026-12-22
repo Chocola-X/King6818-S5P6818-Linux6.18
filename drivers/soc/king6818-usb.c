@@ -9,6 +9,8 @@
 #define OE		0x04
 #define PAD		0x18
 #define MUX_HI		0x24
+#define PULL_SEL	0x58
+#define SEL_OVERRIDE	0x5c
 #define PULL_EN		0x60
 #define PULL_OVERRIDE	0x64
 
@@ -35,6 +37,25 @@ static void __init output(void __iomem *bank, unsigned int pin,
 	writel(readl(bank + PULL_EN) & ~bit, bank + PULL_EN);
 	writel(readl(bank + PULL_OVERRIDE) | bit, bank + PULL_OVERRIDE);
 	writel(readl(bank + OE) | bit, bank + OE);
+}
+
+/* KING6818: the vendor config uses GPIOC17 as an input with a pull-down.
+ * This alone enabled the soldered 0bda:b720 on our board. Never drive it.
+ */
+static void __init wifi_enable(void __iomem *c)
+{
+	u32 pin = BIT(17);
+	bool before = readl(c + PAD) & pin;
+
+	writel(readl(c + OE) & ~pin, c + OE);
+	writel((readl(c + MUX_HI) & ~GENMASK(3, 2)) | BIT(2), c + MUX_HI);
+	writel(readl(c + PULL_SEL) & ~pin, c + PULL_SEL);
+	writel(readl(c + SEL_OVERRIDE) | pin, c + SEL_OVERRIDE);
+	writel(readl(c + PULL_EN) | pin, c + PULL_EN);
+	writel(readl(c + PULL_OVERRIDE) | pin, c + PULL_OVERRIDE);
+	msleep(50);
+	pr_info("king-usb C17 input pull-down %u -> %u\n",
+		before, !!(readl(c + PAD) & pin));
 }
 
 static void __init snapshot(const char *stage, void __iomem *a,
@@ -87,7 +108,7 @@ static int __init king6818_usb_power(void)
 
 	output(c, 27, 1, true);		/* 5 V enable */
 	output(b, 24, 1, false);	/* Q44, active low */
-	msleep(20);
+	wifi_enable(c);
 	output(c, 28, 0, true);		/* GL850G RESET# */
 	msleep(100);
 	snapshot("ready", a, b, c);
