@@ -776,7 +776,12 @@ static u32 pl08x_getbytes_chan(struct pl08x_dma_chan *plchan)
 	/* First get the remaining bytes in the active transfer */
 	bytes = get_bytes_in_phy_channel(ch);
 
-	if (!clli)
+	/*
+	 * In a cyclic transfer the last active LLI already points back
+	 * to the first. Only the bytes still in the channel belong to
+	 * this lap. Walking the list here counts a whole extra buffer.
+	 */
+	if (!clli || (txd->cyclic && clli == txd->llis_bus))
 		return bytes;
 
 	llis_va = txd->llis_va;
