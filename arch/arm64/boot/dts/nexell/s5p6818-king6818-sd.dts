@@ -197,26 +197,19 @@
 		regulator-always-on;
 	};
 
-	audio_mclk: clock-audio {
-		compatible = "fixed-clock";
-		#clock-cells = <0>;
-		clock-frequency = <12500000>;
-	};
-
 	sound {
 		compatible = "simple-audio-card";
 		simple-audio-card,name = "KING6818";
 		simple-audio-card,format = "i2s";
-		simple-audio-card,bitclock-master = <&audio_codec>;
-		simple-audio-card,frame-master = <&audio_codec>;
+		simple-audio-card,bitclock-master = <&audio_cpu>;
+		simple-audio-card,frame-master = <&audio_cpu>;
 
-		simple-audio-card,cpu {
+		audio_cpu: simple-audio-card,cpu {
 			sound-dai = <&i2s0>;
 		};
 
-		audio_codec: simple-audio-card,codec {
+		simple-audio-card,codec {
 			sound-dai = <&wm8960>;
-			system-clock-frequency = <12500000>;
 		};
 	};
 
@@ -257,8 +250,8 @@
 					SPKVDD2-supply = <&audio_vbat>;
 					/* Only DACLRC is wired to D12. */
 					wlf,shared-lrclk;
-					clocks = <&audio_mclk>;
-					clock-names = "mclk";
+					/* ADCLRC/GPIO1 is wired to C4, not LRCLK. */
+					wlf,gpio-cfg = <1 0>;
 					#sound-dai-cells = <0>;
 				};
 			};

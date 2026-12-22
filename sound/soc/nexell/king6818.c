@@ -12,7 +12,6 @@
 #define CON		0x00
 #define MODE		0x04
 #define FIFO		0x08
-#define CPU_SLAVE	BIT(11)
 #define TX_DMA		BIT(2)
 #define RX_DMA		BIT(1)
 #define RUN		BIT(0)
@@ -103,7 +102,7 @@ static int king_trigger(struct snd_pcm_substream *s, int cmd,
 
 	mode = a->active == RX_DMA ? BIT(8) :
 		a->active == (TX_DMA | RX_DMA) ? BIT(9) : 0;
-	writel(CPU_SLAVE | mode, a->i2s + MODE);
+	writel(mode, a->i2s + MODE);
 	writel(a->active ? a->active | RUN : 0, a->i2s + CON);
 	spin_unlock_irqrestore(&a->lock, flags);
 	return 0;
@@ -181,8 +180,12 @@ static int king_probe(struct platform_device *pdev)
 	if (!get_scl(a) || !get_sda(a))
 		return dev_err_probe(dev, -EBUSY, "I2C0 lines not idle\n");
 
-	/* Stable PLL0 / 64 supplies 12.5 MHz MCLK. WM8960 PLL supplies BCLK/LRCLK. */
-	writel(63 << 5, a->clk + 4);
+	/*
+	 * Like the vendor kernel, use the SoC as clock provider. Source
+	 * MCLK, BCLK and LRCLK from the same fixed PLL0, not CPU PLL1.
+	 * 800 MHz / 65 / 256 gives about 48077 frames/s.
+	 */
+	writel(64 << 5, a->clk + 4);
 	writel(7 << 2, a->clk + 12);
 	writel(BIT(2), a->clk);
 	rst = ioremap(0xc0012000, 4);
@@ -195,7 +198,7 @@ static int king_probe(struct platform_device *pdev)
 	iounmap(rst);
 	udelay(10);
 	writel(0, a->i2s + CON);
-	writel(CPU_SLAVE, a->i2s + MODE);
+	writel(0, a->i2s + MODE);
 	ret = devm_add_action_or_reset(dev, king_cleanup, a);
 	if (ret)
 		return ret;

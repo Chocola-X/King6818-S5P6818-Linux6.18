@@ -51,9 +51,10 @@ The tested SD setup uses LOCALVERSION=-audio for a separate modules
 directory. Install the matching Image, DTB and modules together. The
 king6818 module registers I2S0 and a software I2C bus on GPIO D2/D3.
 This leaves the PMIC bus on C15/C16 alone. WM8960 at address 0x1a
-uses a PLL0-derived 12.5 MHz reference. The codec generates bit and
-frame clocks. Only DACLRC is wired to D12, so wlf,shared-lrclk is
-needed for capture with playback stopped. DMA0 uses requests 12/13.
+receives MCLK, bit and frame clocks from I2S0. The nominal frame
+rate is 800 MHz / 65 / 256 (about 48077 Hz). Only DACLRC is wired
+to D12, so wlf,shared-lrclk is needed for capture with playback
+stopped. DMA0 uses requests 12/13.
 
 Install alsa-utils. On a fresh card, enable the digital routes once
 and save the mixer settings. Keep capture muted by default::
@@ -65,8 +66,7 @@ and save the mixer settings. Keep capture muted by default::
     amixer -c KING6818 set Capture nocap
     alsactl store KING6818
 
-With both PCM output routes off, the codec may stop providing the
-clocks for playback. Use hw:KING6818,0 for stereo S16_LE at 48000 Hz,
-or plughw:KING6818,0 for ALSA rate conversion. The SD board test covered
-DMA, full duplex and clocking. Speaker, headphone and microphone signals
-require external verification. HDMI audio is separate.
+Use hw:KING6818,0 for stereo S16_LE at 48000 Hz or plughw:KING6818,0
+for ALSA rate conversion. The SD board test covered DMA, full duplex
+and clocking. Headphone and microphone signals require external
+verification. HDMI audio is separate.
