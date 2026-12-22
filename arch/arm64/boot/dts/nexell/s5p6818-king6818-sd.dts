@@ -180,3 +180,88 @@
 		};
 	};
 };
+
+/ {
+	/* Carrier rails already supplied by the board. No PMIC writes. */
+	audio_io: regulator-audio-io {
+		compatible = "regulator-fixed";
+		regulator-name = "audio-vdd-io";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+	audio_vbat: regulator-audio-vbat {
+		compatible = "regulator-fixed";
+		regulator-name = "audio-vbat-sys";
+		regulator-always-on;
+	};
+
+	audio_mclk: clock-audio {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <12500000>;
+	};
+
+	sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "KING6818";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,bitclock-master = <&audio_codec>;
+		simple-audio-card,frame-master = <&audio_codec>;
+
+		simple-audio-card,cpu {
+			sound-dai = <&i2s0>;
+		};
+
+		audio_codec: simple-audio-card,codec {
+			sound-dai = <&wm8960>;
+			system-clock-frequency = <12500000>;
+		};
+	};
+
+	soc {
+		dma0: dma-controller@c0000000 {
+			compatible = "arm,pl080", "arm,primecell";
+			reg = <0xc0000000 0x1000>;
+			arm,primecell-periphid = <0x00041080>;
+			interrupts = <GIC_SPI 1 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&pclk>;
+			clock-names = "apb_pclk";
+			#dma-cells = <2>;
+			lli-bus-interface-ahb1;
+			mem-bus-interface-ahb1;
+			memcpy-burst-size = <16>;
+			memcpy-bus-width = <32>;
+		};
+
+		i2s0: i2s@c0055000 {
+			compatible = "king,king6818-i2s0";
+			reg = <0xc0055000 0x18>, <0xc00b2000 0x10>,
+			      <0xc001d000 0x68>;
+			#sound-dai-cells = <0>;
+			dmas = <&dma0 12 2>, <&dma0 13 2>;
+			dma-names = "tx", "rx";
+
+			i2c {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				wm8960: codec@1a {
+					compatible = "wlf,wm8960";
+					reg = <0x1a>;
+					AVDD-supply = <&audio_io>;
+					DBVDD-supply = <&audio_io>;
+					DCVDD-supply = <&audio_io>;
+					SPKVDD1-supply = <&audio_vbat>;
+					SPKVDD2-supply = <&audio_vbat>;
+					/* Only DACLRC is wired to D12. */
+					wlf,shared-lrclk;
+					clocks = <&audio_mclk>;
+					clock-names = "mclk";
+					#sound-dai-cells = <0>;
+				};
+			};
+		};
+	};
+};
