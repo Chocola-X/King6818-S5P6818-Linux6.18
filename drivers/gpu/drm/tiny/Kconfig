@@ -215,3 +215,16 @@ config TINYDRM_SHARP_MEMORY
 	  * 4.40" Sharp Memory LCD (LS044Q7DH01)
 
 	  If M is selected the module will be called sharp_memory.
+
+config DRM_S5P6818
+	tristate "Nexell S5P6818 HDMI firmware handoff"
+	depends on DRM && OF && I2C && MMU
+	depends on ARCH_NEXELL || COMPILE_TEST
+	select APERTURE_HELPERS
+	select DRM_CLIENT_SELECTION
+	select DRM_GEM_SHMEM_HELPER
+	select DRM_KMS_HELPER
+	help
+	  Take over an active S5P6818 MLC0 RGB1 to HDMI pipeline from
+	  firmware. Support DDC, hotplug polling and 720p60/1080p60
+	  using the framebuffer memory reserved by the boot loader.

@@ -1,0 +1,542 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Nexell S5P6818 MLC0 RGB1 -> DPC0 -> HDMI.
+ *
+ * Firmware establishes the routing, clocks and progressive RGB pipeline.
+ * Keep its scanout allocation and copy damage from GEM shadow buffers.
+ * This avoids changing the memory controller or resetting display top.
+ */
+#include <linux/aperture.h>
+#include <linux/clk.h>
+#include <linux/i2c.h>
+#include <linux/iopoll.h>
+#include <linux/module.h>
+#include <linux/of_reserved_mem.h>
+#include <linux/platform_device.h>
+
+#include <drm/clients/drm_client_setup.h>
+#include <drm/drm_atomic_helper.h>
+#include <drm/drm_damage_helper.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_edid.h>
+#include <drm/drm_fbdev_shmem.h>
+#include <drm/drm_format_helper.h>
+#include <drm/drm_fourcc.h>
+#include <drm/drm_framebuffer.h>
+#include <drm/drm_gem_atomic_helper.h>
+#include <drm/drm_gem_framebuffer_helper.h>
+#include <drm/drm_gem_shmem_helper.h>
+#include <drm/drm_managed.h>
+#include <drm/drm_modeset_helper_vtables.h>
+#include <drm/drm_probe_helper.h>
+#include <drm/drm_simple_kms_helper.h>
+
+#define MLC_CTRL		0x00
+#define MLC_TOP_DIRTY		BIT(3)
+#define MLC_SIZE		0x04
+#define RGB1_X			0x40
+#define RGB1_Y			0x44
+#define RGB1_CTRL		0x58
+#define RGB_ENABLE		BIT(5)
+#define RGB_DIRTY		BIT(4)
+#define RGB1_HSTRIDE		0x5c
+#define RGB1_VSTRIDE		0x60
+#define RGB1_ADDR		0x6c
+
+#define DPC_HTOTAL		0xf8
+#define DPC_VTOTAL		0x108
+#define DPC_CTRL		0x118
+#define DPC_ENABLE		BIT(15)
+#define DPC_IRQ_PENDING		BIT(10)
+#define DPC_EVEN_VTOTAL		0x120
+#define DPC_VSSOFFSET		0x138
+#define DPC_EVEN_VSSOFFSET	0x140
+
+#define HDMI_HPD		0x0c
+#define HDMI_PHY_STATUS		0x20
+#define HDMI_CTRL		0x10000
+#define HDMI_ENABLE		BIT(0)
+#define HDMI_HBLANK		0x100a0
+#define HDMI_V2BLANK		0x100b0
+#define HDMI_V1BLANK		0x100b8
+#define HDMI_VLINE		0x100c0
+#define HDMI_HLINE		0x100c8
+#define HDMI_HPOL		0x100e0
+#define HDMI_VPOL		0x100e4
+#define HDMI_HSYNC_START	0x10120
+#define HDMI_HSYNC_END		0x10128
+#define HDMI_VSYNC_END		0x10130
+#define HDMI_VSYNC_START	0x10138
+
+#define VIC_720P60		4
+#define VIC_1080P60		16
+
+struct nx_display {
+	struct drm_device drm;
+	struct drm_simple_display_pipe pipe;
+	struct drm_connector connector;
+	void __iomem *mlc;
+	void __iomem *dpc;
+	void __iomem *sync;
+	void __iomem *hdmi;
+	void __iomem *phy;
+	void __iomem *scanout;
+	unsigned int width;
+};
+
+static inline struct nx_display *to_nx(struct drm_device *drm)
+{
+	return container_of(drm, struct nx_display, drm);
+}
+
+static bool nx_supported(const struct drm_display_mode *m)
+{
+	u8 vic = drm_match_cea_mode(m);
+
+	return (vic == VIC_720P60 && m->clock == 74250) ||
+	       (vic == VIC_1080P60 && m->clock == 148500);
+}
+
+static enum drm_mode_status nx_mode_valid(struct drm_simple_display_pipe *pipe,
+					  const struct drm_display_mode *mode)
+{
+	return nx_supported(mode) ? MODE_OK : MODE_BAD;
+}
+
+static enum drm_connector_status nx_detect(struct drm_connector *connector, bool force)
+{
+	struct nx_display *nx = to_nx(connector->dev);
+	int idx;
+	bool connected;
+
+	if (!drm_dev_enter(&nx->drm, &idx))
+		return connector_status_disconnected;
+
+	connected = readl(nx->hdmi + HDMI_HPD) & BIT(0);
+	drm_dev_exit(idx);
+
+	return connected ? connector_status_connected : connector_status_disconnected;
+}
+
+static int nx_get_modes(struct drm_connector *connector)
+{
+	struct drm_display_mode *mode;
+	const struct drm_edid *edid;
+	int count, idx;
+
+	if (!drm_dev_enter(connector->dev, &idx))
+		return -ENODEV;
+
+	edid = drm_edid_read(connector);
+	drm_dev_exit(idx);
+	drm_edid_connector_update(connector, edid);
+	drm_edid_free(edid);
+	count = drm_edid_connector_add_modes(connector);
+	list_for_each_entry(mode, &connector->probed_modes, head) {
+		if (nx_supported(mode))
+			return count;
+	}
+
+	/* No usable EDID timings. Retain the firmware's safe mode. */
+	mode = drm_display_mode_from_cea_vic(connector->dev, VIC_720P60);
+	if (!mode)
+		return count;
+
+	mode->type |= DRM_MODE_TYPE_PREFERRED;
+	drm_mode_probed_add(connector, mode);
+	return count + 1;
+}
+
+static const struct drm_connector_helper_funcs nx_connector_helper_funcs = {
+	.get_modes = nx_get_modes,
+};
+
+static const struct drm_connector_funcs nx_connector_funcs = {
+	.reset = drm_atomic_helper_connector_reset,
+	.detect = nx_detect,
+	.fill_modes = drm_helper_probe_single_connector_modes,
+	.destroy = drm_connector_cleanup,
+	.atomic_duplicate_state = drm_atomic_helper_connector_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_connector_destroy_state,
+};
+
+/* S5P6818 HDMI PHY requires two consecutive writes to latch each byte. */
+static void nx_phy_write(struct nx_display *nx, unsigned int reg, u8 val)
+{
+	writel(val, nx->phy + reg);
+	writel(val, nx->phy + reg);
+}
+
+static int nx_set_phy(struct nx_display *nx, unsigned int width)
+{
+	/* Nexell 74.25 and 148.5 MHz PHY presets, registers 0x04..0x78. */
+	static const u8 presets[][30] = {
+		{
+			0xd1, 0x1f, 0x10, 0x40, 0x40, 0xf8, 0xc8, 0x81,
+			0xe8, 0xba, 0xd8, 0x45, 0xa0, 0xac, 0x80, 0x0a,
+			0x80, 0x09, 0x84, 0x05, 0x22, 0x24, 0x86, 0x54,
+			0xa5, 0x24, 0x01, 0x00, 0x00, 0x01,
+		}, {
+			0xd1, 0x1f, 0x00, 0x40, 0x40, 0xf8, 0xc8, 0x81,
+			0xe8, 0xba, 0xd8, 0x45, 0xa0, 0xac, 0x80, 0x0a,
+			0x80, 0x09, 0x84, 0x05, 0x22, 0x24, 0x86, 0x54,
+			0x4b, 0x25, 0x03, 0x00, 0x00, 0x01,
+		},
+	};
+	const u8 *preset = presets[width == 1920];
+	u32 val;
+	int i;
+
+	nx_phy_write(nx, 0x7c, 0);
+	nx_phy_write(nx, 0x04, 0);
+	nx_phy_write(nx, 0x24, BIT(7));
+	for (i = 0; i < ARRAY_SIZE(presets[0]); i++)
+		nx_phy_write(nx, 4 + 4 * i, preset[i]);
+
+	nx_phy_write(nx, 0x7c, BIT(7));
+	return readl_poll_timeout(nx->hdmi + HDMI_PHY_STATUS, val, val & BIT(0),
+				  1000, 500000);
+}
+
+static void nx_hdmi_pair(struct nx_display *nx, unsigned int reg, u16 val)
+{
+	writel(val & 0xff, nx->hdmi + reg);
+	writel(val >> 8, nx->hdmi + reg + 4);
+}
+
+static void nx_dpc_axis(void __iomem *base, u32 total, u32 pulse, u32 start, u32 size)
+{
+	writel(total - 1, base);
+	writel(pulse - 1, base + 4);
+	writel(start - 1, base + 8);
+	writel(start + size - 1, base + 12);
+}
+
+static void nx_set_timings(struct nx_display *nx, const struct drm_display_mode *m)
+{
+	u32 hs = m->htotal - m->hsync_start;
+	u32 vs = m->vtotal - m->vsync_start;
+	u32 hw = m->hsync_end - m->hsync_start;
+	u32 vw = m->vsync_end - m->vsync_start;
+	u32 w = m->hdisplay, h = m->vdisplay;
+	u32 size = ((h - 1) << 16) | (w - 1);
+
+	nx_dpc_axis(nx->dpc + DPC_HTOTAL, m->htotal, hw, hs, w);
+	nx_dpc_axis(nx->dpc + DPC_VTOTAL, m->vtotal, vw, vs, h);
+	nx_dpc_axis(nx->dpc + DPC_EVEN_VTOTAL, m->vtotal, vw, vs, h);
+	writel(m->htotal - 1, nx->dpc + DPC_VSSOFFSET);
+	writel(m->htotal - 1, nx->dpc + DPC_EVEN_VSSOFFSET);
+
+	nx_hdmi_pair(nx, HDMI_HBLANK, m->htotal - w);
+	nx_hdmi_pair(nx, HDMI_V1BLANK, m->vtotal - h);
+	nx_hdmi_pair(nx, HDMI_V2BLANK, m->vtotal);
+	nx_hdmi_pair(nx, HDMI_VLINE, m->vtotal);
+	nx_hdmi_pair(nx, HDMI_HLINE, m->htotal);
+	/* The link counts HSYNC from pixel two. Match the BSP polarity. */
+	nx_hdmi_pair(nx, HDMI_HSYNC_START, m->hsync_start - w - 2);
+	nx_hdmi_pair(nx, HDMI_HSYNC_END, m->hsync_end - w - 2);
+	nx_hdmi_pair(nx, HDMI_VSYNC_START, m->vsync_start - h);
+	nx_hdmi_pair(nx, HDMI_VSYNC_END, m->vsync_end - h);
+	writel(w == 1280, nx->hdmi + HDMI_HPOL);
+	writel(w == 1280, nx->hdmi + HDMI_VPOL);
+
+	writel(vs + h - 1, nx->sync);
+	writel(hs, nx->sync + 4);
+	writel(hs + w, nx->sync + 8);
+	writel(((hs + 2) << 16) | (hs + 1), nx->sync + 12);
+
+	writel(size, nx->mlc + MLC_SIZE);
+	writel(w - 1, nx->mlc + RGB1_X);
+	writel(h - 1, nx->mlc + RGB1_Y);
+	writel(w * 4, nx->mlc + RGB1_VSTRIDE);
+	writel(readl(nx->mlc + RGB1_CTRL) | RGB_DIRTY, nx->mlc + RGB1_CTRL);
+	writel(readl(nx->mlc + MLC_CTRL) | MLC_TOP_DIRTY, nx->mlc + MLC_CTRL);
+	nx->width = w;
+}
+
+static void nx_link_enable(struct nx_display *nx, bool enable)
+{
+	u32 ctrl = readl(nx->hdmi + HDMI_CTRL);
+
+	writel(enable ? ctrl | HDMI_ENABLE : ctrl & ~HDMI_ENABLE, nx->hdmi + HDMI_CTRL);
+}
+
+static void nx_enable(struct drm_simple_display_pipe *pipe,
+		      struct drm_crtc_state *crtc_state, struct drm_plane_state *plane_state)
+{
+	struct nx_display *nx = to_nx(pipe->crtc.dev);
+	const struct drm_display_mode *m = &crtc_state->adjusted_mode;
+	u32 ctrl;
+	int idx;
+
+	if (!drm_dev_enter(&nx->drm, &idx))
+		return;
+
+	if (nx->width != m->hdisplay || !(readl(nx->hdmi + HDMI_PHY_STATUS) & BIT(0))) {
+		nx_link_enable(nx, false);
+		ctrl = readl(nx->dpc + DPC_CTRL) & ~DPC_IRQ_PENDING;
+		writel(ctrl & ~DPC_ENABLE, nx->dpc + DPC_CTRL);
+		if (!nx_set_phy(nx, m->hdisplay)) {
+			nx_set_timings(nx, m);
+		} else {
+			drm_err(&nx->drm, "PHY timeout, restoring previous clock\n");
+			if (nx_set_phy(nx, nx->width)) {
+				drm_err(&nx->drm, "PHY recovery failed\n");
+				drm_dev_exit(idx);
+				return;
+			}
+		}
+		ctrl = readl(nx->dpc + DPC_CTRL) & ~DPC_IRQ_PENDING;
+		writel(ctrl | DPC_ENABLE, nx->dpc + DPC_CTRL);
+	}
+	nx_link_enable(nx, true);
+	drm_dev_exit(idx);
+}
+
+static void nx_disable(struct drm_simple_display_pipe *pipe)
+{
+	int idx;
+
+	if (!drm_dev_enter(pipe->crtc.dev, &idx))
+		return;
+	nx_link_enable(to_nx(pipe->crtc.dev), false);
+	drm_dev_exit(idx);
+}
+
+static int nx_check(struct drm_simple_display_pipe *pipe, struct drm_plane_state *state,
+		    struct drm_crtc_state *crtc)
+{
+	/* Damage clips are rounded outwards. Only accept whole source pixels. */
+	if ((state->src.x1 | state->src.x2 | state->src.y1 | state->src.y2) & 0xffff)
+		return -EINVAL;
+
+	return 0;
+}
+
+static int nx_begin_access(struct drm_simple_display_pipe *pipe,
+			   struct drm_plane_state *state)
+{
+	int ret;
+
+	ret = drm_gem_simple_kms_begin_shadow_fb_access(pipe, state);
+	if (ret)
+		return ret;
+
+	/* drm_fb_memcpy() needs CPU-addressable source memory. */
+	if (state->fb && to_drm_shadow_plane_state(state)->data[0].is_iomem) {
+		drm_gem_simple_kms_end_shadow_fb_access(pipe, state);
+		return -EOPNOTSUPP;
+	}
+
+	return 0;
+}
+
+static void nx_update(struct drm_simple_display_pipe *pipe, struct drm_plane_state *old)
+{
+	struct drm_plane_state *state = pipe->plane.state;
+	struct nx_display *nx = to_nx(pipe->crtc.dev);
+	struct drm_shadow_plane_state *shadow = to_drm_shadow_plane_state(state);
+	struct drm_framebuffer *fb = state->fb;
+	struct iosys_map dst = IOSYS_MAP_INIT_VADDR_IOMEM(nx->scanout);
+	struct drm_rect clip;
+	unsigned int pitch;
+	int idx;
+
+	if (!fb || !drm_atomic_helper_damage_merged(old, state, &clip))
+		return;
+
+	if (!drm_dev_enter(&nx->drm, &idx))
+		return;
+
+	pitch = drm_rect_width(&state->dst) * 4;
+	if (!drm_gem_fb_begin_cpu_access(fb, DMA_FROM_DEVICE)) {
+		iosys_map_incr(&dst, (clip.y1 - (state->src.y1 >> 16)) * pitch +
+				     (clip.x1 - (state->src.x1 >> 16)) * 4);
+		drm_fb_memcpy(&dst, &pitch, shadow->data, fb, &clip);
+		drm_gem_fb_end_cpu_access(fb, DMA_FROM_DEVICE);
+	} else {
+		dev_warn_ratelimited(nx->drm.dev, "cannot access shadow buffer\n");
+	}
+	drm_dev_exit(idx);
+}
+
+static const struct drm_simple_display_pipe_funcs nx_pipe_funcs = {
+	.mode_valid = nx_mode_valid,
+	.enable = nx_enable,
+	.disable = nx_disable,
+	.check = nx_check,
+	.update = nx_update,
+	.begin_fb_access = nx_begin_access,
+	.end_fb_access = drm_gem_simple_kms_end_shadow_fb_access,
+	.reset_plane = drm_gem_simple_kms_reset_shadow_plane,
+	.duplicate_plane_state = drm_gem_simple_kms_duplicate_shadow_plane_state,
+	.destroy_plane_state = drm_gem_simple_kms_destroy_shadow_plane_state,
+};
+
+static const struct drm_mode_config_funcs nx_mode_funcs = {
+	.fb_create = drm_gem_fb_create_with_dirty,
+	.atomic_check = drm_atomic_helper_check,
+	.atomic_commit = drm_atomic_helper_commit,
+};
+
+DEFINE_DRM_GEM_FOPS(nx_fops);
+
+static const struct drm_driver nx_driver = {
+	.driver_features = DRIVER_GEM | DRIVER_MODESET | DRIVER_ATOMIC,
+	.fops = &nx_fops,
+	DRM_GEM_SHMEM_DRIVER_OPS,
+	DRM_FBDEV_SHMEM_DRIVER_OPS,
+	.name = "s5p6818",
+	.desc = "Nexell S5P6818 HDMI",
+	.major = 1,
+};
+
+static void nx_put_ddc(void *data)
+{
+	i2c_put_adapter(data);
+}
+
+static int nx_probe(struct platform_device *pdev)
+{
+	static const u32 formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
+	struct device *dev = &pdev->dev;
+	struct drm_connector *connector;
+	struct device_node *node;
+	struct nx_display *nx;
+	struct i2c_adapter *ddc;
+	struct clk_bulk_data *clks;
+	struct drm_device *drm;
+	struct resource res;
+	int ret;
+
+	nx = devm_drm_dev_alloc(dev, &nx_driver, struct nx_display, drm);
+	if (IS_ERR(nx))
+		return PTR_ERR(nx);
+	drm = &nx->drm;
+	connector = &nx->connector;
+	platform_set_drvdata(pdev, nx);
+
+	node = of_parse_phandle(dev->of_node, "ddc-i2c-bus", 0);
+	if (!node)
+		return -EINVAL;
+	ddc = of_get_i2c_adapter_by_node(node);
+	of_node_put(node);
+	if (!ddc)
+		return -EPROBE_DEFER;
+	ret = devm_add_action_or_reset(dev, nx_put_ddc, ddc);
+	if (ret)
+		return ret;
+
+	ret = devm_clk_bulk_get_all_enabled(dev, &clks);
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "display clocks\n");
+
+	nx->mlc = devm_platform_ioremap_resource_byname(pdev, "mlc");
+	if (IS_ERR(nx->mlc))
+		return PTR_ERR(nx->mlc);
+	nx->dpc = devm_platform_ioremap_resource_byname(pdev, "dpc");
+	if (IS_ERR(nx->dpc))
+		return PTR_ERR(nx->dpc);
+	nx->sync = devm_platform_ioremap_resource_byname(pdev, "sync");
+	if (IS_ERR(nx->sync))
+		return PTR_ERR(nx->sync);
+	nx->hdmi = devm_platform_ioremap_resource_byname(pdev, "hdmi");
+	if (IS_ERR(nx->hdmi))
+		return PTR_ERR(nx->hdmi);
+	nx->phy = devm_platform_ioremap_resource_byname(pdev, "phy");
+	if (IS_ERR(nx->phy))
+		return PTR_ERR(nx->phy);
+
+	ret = of_reserved_mem_region_to_resource(dev->of_node, 0, &res);
+	if (ret)
+		return ret;
+	if (resource_size(&res) < 1920 * 1080 * 4 ||
+	    readl(nx->mlc + RGB1_ADDR) != res.start ||
+	    readl(nx->mlc + RGB1_HSTRIDE) != 4 ||
+	    !(readl(nx->mlc + RGB1_CTRL) & RGB_ENABLE) ||
+	    !(readl(nx->dpc + DPC_CTRL) & DPC_ENABLE) ||
+	    !(readl(nx->hdmi + HDMI_PHY_STATUS) & BIT(0)))
+		return dev_err_probe(dev, -ENODEV, "no live firmware HDMI pipeline\n");
+
+	nx->width = readl(nx->mlc + RGB1_X) + 1;
+	if ((nx->width != 1280 && nx->width != 1920) ||
+	    readl(nx->mlc + RGB1_VSTRIDE) != nx->width * 4 ||
+	    (readl(nx->mlc + RGB1_CTRL) >> 16) != 0x0653)
+		return -EINVAL;
+
+	ret = drmm_mode_config_init(drm);
+	if (ret)
+		return ret;
+	drm->mode_config.funcs = &nx_mode_funcs;
+	drm->mode_config.max_width = 1920;
+	drm->mode_config.max_height = 1080;
+	drm->mode_config.preferred_depth = 24;
+
+	ret = drm_connector_init_with_ddc(drm, connector, &nx_connector_funcs,
+					  DRM_MODE_CONNECTOR_HDMIA, ddc);
+	if (ret)
+		return ret;
+	drm_connector_helper_add(connector, &nx_connector_helper_funcs);
+	connector->polled = DRM_CONNECTOR_POLL_CONNECT | DRM_CONNECTOR_POLL_DISCONNECT;
+
+	ret = drm_simple_display_pipe_init(drm, &nx->pipe, &nx_pipe_funcs, formats,
+					   ARRAY_SIZE(formats), NULL, connector);
+	if (ret)
+		return ret;
+	drm_plane_enable_fb_damage_clips(&nx->pipe.plane);
+	drm_mode_config_reset(drm);
+
+	nx->scanout = devm_ioremap_wc(dev, res.start, resource_size(&res));
+	if (!nx->scanout)
+		return -ENOMEM;
+	ret = aperture_remove_conflicting_devices(res.start, resource_size(&res),
+						  nx_driver.name);
+	if (ret)
+		return ret;
+
+	drm_kms_helper_poll_init(drm);
+	ret = drm_dev_register(drm, 0);
+	if (ret) {
+		drm_kms_helper_poll_fini(drm);
+		return ret;
+	}
+
+	drm_client_setup_with_fourcc(drm, DRM_FORMAT_XRGB8888);
+	return 0;
+}
+
+static void nx_remove(struct platform_device *pdev)
+{
+	struct nx_display *nx = platform_get_drvdata(pdev);
+
+	drm_kms_helper_poll_fini(&nx->drm);
+	drm_dev_unplug(&nx->drm);
+	drm_atomic_helper_shutdown(&nx->drm);
+}
+
+static void nx_shutdown(struct platform_device *pdev)
+{
+	struct nx_display *nx = platform_get_drvdata(pdev);
+
+	drm_atomic_helper_shutdown(&nx->drm);
+}
+
+static const struct of_device_id nx_of_match[] = {
+	{ .compatible = "nexell,s5p6818-hdmi-display" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, nx_of_match);
+
+static struct platform_driver nx_platform_driver = {
+	.probe = nx_probe,
+	.remove = nx_remove,
+	.shutdown = nx_shutdown,
+	.driver = {
+		.name = "s5p6818-display",
+		.of_match_table = nx_of_match,
+	},
+};
+module_platform_driver(nx_platform_driver);
+
+MODULE_DESCRIPTION("Nexell S5P6818 HDMI display");
+MODULE_LICENSE("GPL");
