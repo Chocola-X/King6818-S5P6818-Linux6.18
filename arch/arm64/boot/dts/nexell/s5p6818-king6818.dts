@@ -158,6 +158,12 @@
 			#reset-cells = <1>;
 		};
 
+		rtc@c0010c00 {
+			compatible = "nexell,s5p6818-rtc";
+			reg = <0xc0010c00 0x20>;
+			interrupts = <GIC_SPI 5 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
 		watchdog@c0019000 {
 			compatible = "nexell,s5p6818-wdt";
 			reg = <0xc0019000 0x10>;

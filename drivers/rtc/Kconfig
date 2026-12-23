@@ -1512,6 +1512,12 @@ config RTC_DRV_OMAP
 	  This driver can also be built as a module, if so, module
 	  will be called rtc-omap.
 
+config RTC_DRV_S5P6818
+	tristate "Nexell S5P6818 RTC"
+	depends on ARCH_NEXELL || COMPILE_TEST
+	help
+	  Support the always-on 32-bit counter and alarm interrupt.
+
 config RTC_DRV_S3C
 	tristate "Samsung S3C series SoC RTC"
 	depends on ARCH_EXYNOS || ARCH_S3C64XX || ARCH_S5PV210 || \
