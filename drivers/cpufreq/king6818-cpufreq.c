@@ -183,6 +183,10 @@ static int king_probe(struct platform_device *pdev)
 	if (max_mhz != 1200 && max_mhz != 1400 &&
 	    !(IS_ENABLED(CONFIG_KING6818_OC_1500) && max_mhz == 1500))
 		return -EINVAL;
+	/* The default governor may immediately request a thermally gated OPP. */
+	if (max_mhz > 1200 && IS_ERR(thermal_zone_get_zone_by_name("cpu0-thermal")))
+		return -EPROBE_DEFER;
+
 	/* Same IDS/RO bit order as nxp_cpu_id_ecid and s5p6818-cpufreq.h. */
 	ecid = ioremap(0xc0067000, 12);
 	if (!ecid)
@@ -223,6 +227,10 @@ static int king_probe(struct platform_device *pdev)
 	of_node_put(node);
 	if (!adap)
 		return -EPROBE_DEFER;
+	if (!device_link_add(&pdev->dev, adap->dev.parent, DL_FLAG_AUTOREMOVE_CONSUMER)) {
+		i2c_put_adapter(adap);
+		return -EINVAL;
+	}
 	axp = devm_i2c_new_dummy_device(&pdev->dev, adap, 0x34);
 	i2c_put_adapter(adap);
 	if (IS_ERR(axp))

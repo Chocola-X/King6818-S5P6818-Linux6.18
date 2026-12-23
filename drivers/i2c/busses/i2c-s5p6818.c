@@ -43,7 +43,8 @@ static int nx_wait(struct nx_i2c *i2c, bool ack)
 	u32 status;
 	int ret;
 
-	ret = readl_poll_timeout(i2c->base + ICCR, status, status & PEND, 2, 20000);
+	ret = readl_poll_timeout_atomic(i2c->base + ICCR, status,
+					status & PEND, 2, 2000);
 	if (ret)
 		return ret;
 	status = readl(i2c->base + ICSR);
@@ -105,7 +106,8 @@ static int nx_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int num)
 		else if (!last)
 			ctrl |= ACK;
 		writel(ctrl | PEND, base + ICCR);
-		if (last)
+		/* STOPCON[2] during TX loses the final pending event. */
+		if (read && last)
 			writel(LAST, base + STOPCON);
 		writel(ctrl | CLEAR, base + ICCR);
 		ret = nx_wait(i2c, !read);
