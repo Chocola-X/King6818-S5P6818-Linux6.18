@@ -66,18 +66,32 @@
 / {
 	aliases {
 		mmc1 = &emmc;
+		i2c0 = &i2c0;
+		i2c3 = &i2c3;
+	};
+
+	i2c3: i2c-pmic {
+		compatible = "i2c-gpio";
+		scl-gpios = <&pads 79 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		sda-gpios = <&pads 80 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <6>;
+		i2c-gpio,timeout-ms = <100>;
+		#address-cells = <1>;
+		#size-cells = <0>;
 	};
 
 	soc {
 		cpufreq@c0010000 {
 			compatible = "king,king6818-cpufreq";
-			reg = <0xc0010000 0x44>, <0xc001c000 0x28>,
-			      <0xc00a9000 8>;
+			reg = <0xc0010000 0x44>, <0xc00a9000 8>;
+			king,pmic-bus = <&i2c3>;
 		};
 
 		emmc_clk: clock-controller@c00cd000 {
 			compatible = "king,king6818-sdhc2-clock";
 			resets = <&rst 41>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&emmc_pins>;
 			reg = <0xc00cd000 0x10>;
 			#clock-cells = <0>;
 		};
@@ -103,8 +117,8 @@
 		usb_clk: clock-controller@c006b000 {
 			compatible = "king,king6818-usb-clock";
 			resets = <&rst 56>;
-			reg = <0xc006b000 0x10>, <0xc0011014 0x14>,
-			      <0xc001b000 0x28>;
+			reg = <0xc006b000 0x10>, <0xc0011014 0x14>;
+			hub-reset-gpios = <&pads 40 GPIO_ACTIVE_LOW>;
 			#clock-cells = <0>;
 		};
 
@@ -231,30 +245,41 @@
 		i2s0: i2s@c0055000 {
 			compatible = "king,king6818-i2s0";
 			resets = <&rst 23>;
-			reg = <0xc0055000 0x18>, <0xc00b2000 0x10>,
-			      <0xc001d000 0x68>;
+			reg = <0xc0055000 0x18>, <0xc00b2000 0x10>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2s_pins>;
 			#sound-dai-cells = <0>;
 			dmas = <&dma0 12 2>, <&dma0 13 2>;
 			dma-names = "tx", "rx";
+		};
 
-			i2c {
-				#address-cells = <1>;
-				#size-cells = <0>;
+		i2c0: i2c@c00a4000 {
+			compatible = "nexell,s5p6818-i2c";
+			reg = <0xc00a4000 0x14>, <0xc00ae000 4>;
+			clocks = <&pclk>;
+			resets = <&rst 20>;
+			clock-frequency = <100000>;
+			pinctrl-names = "default", "stop";
+			pinctrl-0 = <&i2c_pins>;
+			pinctrl-1 = <&i2c_stop>;
+			scl-gpios = <&pads 98 GPIO_ACTIVE_HIGH>;
+			sda-gpios = <&pads 99 GPIO_ACTIVE_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
 
-				wm8960: codec@1a {
-					compatible = "wlf,wm8960";
-					reg = <0x1a>;
-					AVDD-supply = <&audio_io>;
-					DBVDD-supply = <&audio_io>;
-					DCVDD-supply = <&audio_io>;
-					SPKVDD1-supply = <&audio_vbat>;
-					SPKVDD2-supply = <&audio_vbat>;
-					/* Only DACLRC is wired to D12. */
-					wlf,shared-lrclk;
-					/* ADCLRC/GPIO1 is wired to C4, not LRCLK. */
-					wlf,gpio-cfg = <1 0>;
-					#sound-dai-cells = <0>;
-				};
+			wm8960: codec@1a {
+				compatible = "wlf,wm8960";
+				reg = <0x1a>;
+				AVDD-supply = <&audio_io>;
+				DBVDD-supply = <&audio_io>;
+				DCVDD-supply = <&audio_io>;
+				SPKVDD1-supply = <&audio_vbat>;
+				SPKVDD2-supply = <&audio_vbat>;
+				/* Only DACLRC is wired to D12. */
+				wlf,shared-lrclk;
+				/* ADCLRC/GPIO1 is wired to C4, not LRCLK. */
+				wlf,gpio-cfg = <1 0>;
+				#sound-dai-cells = <0>;
 			};
 		};
 	};

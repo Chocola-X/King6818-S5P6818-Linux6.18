@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /dts-v1/;
 #include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/gpio/gpio.h>
 
 / {
 	model = "KING6818 2G SD network lab";
@@ -150,7 +151,39 @@
 			clocks = <&uclk>, <&uclk>;
 			clock-names = "uart", "clk_uart_baud0";
 		};
+		pads: pinctrl@c001a000 {
+			compatible = "nexell,s5p6818-pinctrl";
+			reg = <0xc001a000 0x68>, <0xc001b000 0x68>,
+			      <0xc001c000 0x68>, <0xc001d000 0x68>,
+			      <0xc001e000 0x68>;
+			gpio-controller;
+			#gpio-cells = <2>;
 
+			gmac_pins: rgmii-pins {
+				function = "rgmii";
+				groups = "rgmii";
+			};
+
+			emmc_pins: sdmmc2-pins {
+				function = "sdmmc2";
+				groups = "sdmmc2";
+			};
+
+			i2s_pins: i2s0-pins {
+				function = "i2s0";
+				groups = "i2s0";
+			};
+
+			i2c_pins: i2c0-pins {
+				function = "i2c0";
+				groups = "i2c0";
+			};
+
+			i2c_stop: i2c0-stop-pins {
+				function = "i2c0-stop";
+				groups = "i2c0-stop";
+			};
+		};
 
 		rst: reset-controller@c0012000 {
 			compatible = "nexell,s5p6818-reset";
@@ -200,9 +233,11 @@
 
 		gmac: ethernet@c0060000 {
 			compatible = "king,king6818-gmac";
-			reg = <0xc0060000 0x2000>, <0xc001e000 0x1000>,
-			      <0xc00c8000 0x1000>;
-			reg-names = "mac", "gpioe", "clkgen10";
+			reg = <0xc0060000 0x2000>, <0xc00c8000 0x1000>;
+			reg-names = "mac", "clkgen10";
+			pinctrl-names = "default";
+			pinctrl-0 = <&gmac_pins>;
+			phy-reset-gpios = <&pads 150 GPIO_ACTIVE_LOW>;
 			resets = <&rst 64>;
 			reset-names = "gmac";
 			interrupts = <GIC_SPI 48 IRQ_TYPE_EDGE_RISING>;

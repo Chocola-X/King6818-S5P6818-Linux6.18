@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* KING6818 SD firmware handoff. No runtime gating or other pinctrl owner.
+/* KING6818 SD firmware handoff. No runtime gating.
  * Sequences from Nexell clk-s5pxx18, phy-nexell-usb2 and Mali platform.
  */
 #include <linux/clk-provider.h>
 #include <linux/iopoll.h>
+#include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/reset.h>
@@ -31,17 +32,6 @@ static int release_reset(struct platform_device *pdev)
 
 static int sdhc2_start(void __iomem *clk, struct platform_device *pdev)
 {
-	void __iomem *gpio = ioremap(0xc001c000, 0x68);
-	u32 pins = GENMASK(23, 18);
-
-	if (!gpio)
-		return -ENOMEM;
-	/* GPIOC18..23 only. The upper four data pins overlap Ethernet. */
-	update(gpio + 4, pins, 0);
-	update(gpio + 0x24, GENMASK(15, 4), 0xaaa0);
-	update(gpio + 0x60, pins, 0);
-	update(gpio + 0x64, pins, pins);
-	iounmap(gpio);
 	writel(3 << 5, clk + 4); /* PLL0 / 4 */
 	writel(0xe, clk);
 	return release_reset(pdev);
@@ -52,17 +42,15 @@ static int sdhc2_start(void __iomem *clk, struct platform_device *pdev)
  */
 static int hub_reset(struct platform_device *pdev)
 {
-	void __iomem *b = devm_platform_ioremap_resource(pdev, 2);
+	struct gpio_desc *rst;
 
-	if (IS_ERR(b))
-		return PTR_ERR(b);
-	update(b, BIT(8), 0);
-	update(b + 0x20, GENMASK(17, 16), 0);
-	update(b + 4, 0, BIT(8));
+	rst = devm_gpiod_get(&pdev->dev, "hub-reset", GPIOD_OUT_HIGH);
+	if (IS_ERR(rst))
+		return PTR_ERR(rst);
 	msleep(20);
-	update(b, 0, BIT(8));
+	gpiod_set_value_cansleep(rst, 0);
 	msleep(100);
-	return (readl(b + 0x18) & BIT(8)) ? 0 : -EIO;
+	return gpiod_get_value_cansleep(rst) == 0 ? 0 : -EIO;
 }
 
 static int usb_start(void __iomem *clk, struct platform_device *pdev)

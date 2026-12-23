@@ -26,7 +26,6 @@ if SND_SOC
 config SND_SOC_KING6818
 	tristate "KING6818 I2S0 and WM8960 audio"
 	depends on ARCH_NEXELL && I2C && OF && DMA_ENGINE
-	select I2C_ALGOBIT
 	select SND_SOC_GENERIC_DMAENGINE_PCM
 	select SND_SOC_WM8960
 	help

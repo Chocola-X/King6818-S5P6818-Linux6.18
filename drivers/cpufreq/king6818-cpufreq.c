@@ -5,7 +5,8 @@
  */
 #include <linux/bitrev.h>
 #include <linux/cpufreq.h>
-#include <linux/i2c-algo-bit.h>
+#include <linux/i2c.h>
+#include <linux/of.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
@@ -14,8 +15,6 @@
 #define PLL1 0x0c
 #define NORMAL BIT(28)
 #define POWER_DOWN BIT(29)
-#define SCL BIT(15)
-#define SDA BIT(16)
 #define ARM_1200 30 /* DCDC2: 600 mV + 20 mV per step */
 #define ARM_1500 31 /* 1.5 GHz at 1.22 V (IDS=11 RO=100 sample) */
 
@@ -31,52 +30,11 @@ static bool lab;
 module_param(lab, bool, 0400);
 MODULE_PARM_DESC(lab, "Allow temporary ASV group 1 voltage tests via boost");
 
-static void set_line(void __iomem *gpio, u32 mask, int release)
-{
-	u32 oe = readl(gpio + 4);
-
-	writel(release ? oe & ~mask : oe | mask, gpio + 4);
-}
-
-static void set_scl(void *data, int high)
-{
-	set_line(data, SCL, high);
-}
-
-static void set_sda(void *data, int high)
-{
-	set_line(data, SDA, high);
-}
-
-static int get_scl(void *data)
-{
-	return !!(readl(data + 0x18) & SCL);
-}
-
-static int get_sda(void *data)
-{
-	return !!(readl(data + 0x18) & SDA);
-}
-
-static struct i2c_algo_bit_data lines = {
-	.setsda = set_sda, .setscl = set_scl,
-	.getsda = get_sda, .getscl = get_scl,
-	.udelay = 6, .timeout = HZ / 10,
-};
-
-static struct i2c_adapter bus = {
-	.owner = THIS_MODULE,
-	.name = "KING6818 AXP228",
-	.algo_data = &lines,
-};
+static struct i2c_client *axp;
 
 static int axp_read(u8 reg)
 {
-	union i2c_smbus_data val;
-	int ret = i2c_smbus_xfer(&bus, 0x34, 0, I2C_SMBUS_READ, reg,
-				 I2C_SMBUS_BYTE_DATA, &val);
-
-	return ret ? ret : val.byte;
+	return i2c_smbus_read_byte_data(axp, reg);
 }
 
 static ssize_t dcdc2_mv_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -91,7 +49,6 @@ static DEVICE_ATTR_RO(dcdc2_mv);
 
 static int rail(u8 code)
 {
-	union i2c_smbus_data data = { .byte = code };
 	int old = axp_read(0x22);
 	int ret;
 
@@ -99,8 +56,7 @@ static int rail(u8 code)
 		return 0;
 	if (old < ARM_1200 || old > 34 || code < ARM_1200 || code > 34)
 		return -EIO;
-	ret = i2c_smbus_xfer(&bus, 0x34, 0, I2C_SMBUS_WRITE, 0x22,
-			     I2C_SMBUS_BYTE_DATA, &data);
+	ret = i2c_smbus_write_byte_data(axp, 0x22, code);
 	usleep_range(2000, 2500);
 	if (ret || axp_read(0x22) != code || axp_read(0x22) != code)
 		return -EIO;
@@ -218,7 +174,9 @@ static void king_restore(void)
 
 static int king_probe(struct platform_device *pdev)
 {
-	void __iomem *gpio, *uart, *sd, *ecid;
+	void __iomem *uart, *sd, *ecid;
+	struct device_node *node;
+	struct i2c_adapter *adap;
 	u32 bin, fused;
 	int i, ret;
 
@@ -238,10 +196,7 @@ static int king_probe(struct platform_device *pdev)
 	clk = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(clk))
 		return PTR_ERR(clk);
-	gpio = devm_platform_ioremap_resource(pdev, 1);
-	if (IS_ERR(gpio))
-		return PTR_ERR(gpio);
-	uart = devm_platform_ioremap_resource(pdev, 2);
+	uart = devm_platform_ioremap_resource(pdev, 1);
 	if (IS_ERR(uart))
 		return PTR_ERR(uart);
 	if (readl(clk + 8) != 0x100cc801 || get_rate(0) != 800000 ||
@@ -260,20 +215,20 @@ static int king_probe(struct platform_device *pdev)
 	if (readl(uart + 4) != 0x1e0)
 		return -EINVAL;
 
-	/* Firmware muxes C15/C16 to GPIO. Drive low or release, never high. */
-	if ((readl(gpio + 0x20) >> 30) != 1 || (readl(gpio + 0x24) & 3) != 1 ||
-	    (readl(gpio + 4) & (SCL | SDA)) || !get_scl(gpio) || !get_sda(gpio))
-		return -EBUSY;
-	writel(readl(gpio) & ~(SCL | SDA), gpio);
-	lines.data = gpio;
-	bus.dev.parent = &pdev->dev;
-	ret = i2c_bit_add_bus(&bus);
-	if (ret)
-		return ret;
-	if (axp_read(3) != 6 || axp_read(0x22) != ARM_1200 || axp_read(0x22) != ARM_1200) {
-		i2c_del_adapter(&bus);
+	/* The board PMIC is on the separate open-drain GPIO bus. */
+	node = of_parse_phandle(pdev->dev.of_node, "king,pmic-bus", 0);
+	if (!node)
+		return -EINVAL;
+	adap = of_get_i2c_adapter_by_node(node);
+	of_node_put(node);
+	if (!adap)
+		return -EPROBE_DEFER;
+	axp = devm_i2c_new_dummy_device(&pdev->dev, adap, 0x34);
+	i2c_put_adapter(adap);
+	if (IS_ERR(axp))
+		return PTR_ERR(axp);
+	if (axp_read(3) != 6 || axp_read(0x22) != ARM_1200 || axp_read(0x22) != ARM_1200)
 		return dev_err_probe(&pdev->dev, -EIO, "expected AXP228 DCDC2 1200 mV\n");
-	}
 	dev_info(&pdev->dev, "AXP228 DCDC2 1200 mV, PLL1 800 MHz, lab=%d, max=%u\n",
 		 lab, max_mhz);
 	for (i = 0; i <= (max_mhz - 400) / 100; i++) {
@@ -289,11 +244,7 @@ static int king_probe(struct platform_device *pdev)
 		if (ret)
 			device_remove_file(&pdev->dev, &dev_attr_dcdc2_mv);
 	}
-	if (ret) {
-		i2c_del_adapter(&bus);
-		return ret;
-	}
-	return 0;
+	return ret;
 }
 
 static void king_remove(struct platform_device *pdev)
@@ -301,7 +252,6 @@ static void king_remove(struct platform_device *pdev)
 	device_remove_file(&pdev->dev, &dev_attr_dcdc2_mv);
 	cpufreq_unregister_driver(&king_driver);
 	king_restore();
-	i2c_del_adapter(&bus);
 }
 
 static const struct of_device_id king_ids[] = {
