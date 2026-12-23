@@ -37,6 +37,7 @@ config PINCTRL_S5P6818
 	select PINMUX
 	select GENERIC_PINCONF
 	select GPIOLIB
+	select GPIOLIB_IRQCHIP
 
 config PINCTRL_AMD
 	bool "AMD GPIO pin control"

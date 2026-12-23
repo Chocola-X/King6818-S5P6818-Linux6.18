@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* S5P6818 master. Single-message transfers, GPIO-assisted STOP as in the BSP. */
+/* S5P6818 master. Hardware single transfers, GPIO-assisted STOP as in the BSP. */
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/iopoll.h>
+#include <linux/i2c-algo-bit.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/pinctrl/consumer.h>
@@ -32,7 +33,8 @@
 struct nx_i2c {
 	void __iomem *base;
 	struct pinctrl *pctl;
-	struct pinctrl_state *normal, *stop;
+	struct pinctrl_state *normal, *stop, *gpio;
+	struct i2c_algo_bit_data bit;
 	struct gpio_desc *sda, *scl;
 	struct i2c_adapter adap;
 	u32 control;
@@ -77,6 +79,59 @@ static int nx_stop(struct nx_i2c *i2c, u32 mode)
 	return ret;
 }
 
+/* The controller lacks repeated START. Keep the adapter lock across
+ * the entire combined transaction and release high levels, never drive them.
+ */
+static void nx_line(struct gpio_desc *line, int high)
+{
+	if (high)
+		gpiod_direction_input(line);
+	else
+		gpiod_direction_output(line, 0);
+}
+
+static void nx_sda(void *data, int high)
+{
+	struct nx_i2c *i2c = data;
+
+	nx_line(i2c->sda, high);
+}
+
+static void nx_scl(void *data, int high)
+{
+	struct nx_i2c *i2c = data;
+
+	nx_line(i2c->scl, high);
+}
+
+static int nx_getsda(void *data)
+{
+	struct nx_i2c *i2c = data;
+
+	return gpiod_get_value(i2c->sda);
+}
+
+static int nx_getscl(void *data)
+{
+	struct nx_i2c *i2c = data;
+
+	return gpiod_get_value(i2c->scl);
+}
+
+static int nx_combined(struct nx_i2c *i2c, struct i2c_msg *msgs, int num)
+{
+	int ret, restore;
+
+	ret = pinctrl_select_state(i2c->pctl, i2c->gpio);
+	if (!ret) {
+		ret = i2c_bit_algo.xfer(&i2c->adap, msgs, num);
+		nx_sda(i2c, 1);
+		nx_scl(i2c, 1);
+	}
+	restore = pinctrl_select_state(i2c->pctl, i2c->normal);
+	return restore ?: ret;
+}
+
 static int nx_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int num)
 {
 	struct nx_i2c *i2c = i2c_get_adapdata(adap);
@@ -85,11 +140,14 @@ static int nx_xfer(struct i2c_adapter *adap, struct i2c_msg *msg, int num)
 	void __iomem *base = i2c->base;
 	int ret, end, i;
 
-	if (num != 1 || !msg->len ||
-	    msg->flags & ~(I2C_M_RD | I2C_M_DMA_SAFE | I2C_M_STOP))
-		return -EOPNOTSUPP;
+	for (i = 0; i < num; i++)
+		if (!msg[i].len || msg[i].flags &
+		    ~(I2C_M_RD | I2C_M_DMA_SAFE | I2C_M_STOP))
+			return -EOPNOTSUPP;
 	if (gpiod_get_value(i2c->scl) != 1 || gpiod_get_value(i2c->sda) != 1)
 		return -EBUSY;
+	if (num > 1)
+		return nx_combined(i2c, msg, num);
 
 	writel(i2c->control, base + ICCR);
 	writel(OUTPUT, base + ICSR);
@@ -134,8 +192,7 @@ static const struct i2c_algorithm nx_algo = {
 };
 
 static const struct i2c_adapter_quirks nx_quirks = {
-	.flags = I2C_AQ_NO_ZERO_LEN | I2C_AQ_NO_REP_START,
-	.max_num_msgs = 1,
+	.flags = I2C_AQ_NO_ZERO_LEN,
 };
 
 static int nx_probe(struct platform_device *pdev)
@@ -176,6 +233,9 @@ static int nx_probe(struct platform_device *pdev)
 	i2c->stop = pinctrl_lookup_state(i2c->pctl, "stop");
 	if (IS_ERR(i2c->stop))
 		return PTR_ERR(i2c->stop);
+	i2c->gpio = pinctrl_lookup_state(i2c->pctl, "gpio");
+	if (IS_ERR(i2c->gpio))
+		return PTR_ERR(i2c->gpio);
 	i2c->sda = devm_gpiod_get(dev, "sda", GPIOD_IN);
 	if (IS_ERR(i2c->sda))
 		return PTR_ERR(i2c->sda);
@@ -193,6 +253,13 @@ static int nx_probe(struct platform_device *pdev)
 	writel(0, i2c->base + ICSR);
 	writel(CLEAR, i2c->base + ICCR);
 
+	i2c->bit = (struct i2c_algo_bit_data) {
+		.data = i2c, .setsda = nx_sda, .setscl = nx_scl,
+		.getsda = nx_getsda, .getscl = nx_getscl,
+		.udelay = max(5U, DIV_ROUND_UP(500000U, rate)),
+		.timeout = HZ / 10,
+	};
+	i2c->adap.algo_data = &i2c->bit;
 	i2c->adap.owner = THIS_MODULE;
 	i2c->adap.dev.parent = dev;
 	i2c->adap.dev.of_node = dev->of_node;
@@ -217,5 +284,5 @@ static struct platform_driver nx_driver = {
 	},
 };
 module_platform_driver(nx_driver);
-MODULE_DESCRIPTION("Nexell S5P6818 single-message I2C controller");
+MODULE_DESCRIPTION("Nexell S5P6818 hybrid I2C controller");
 MODULE_LICENSE("GPL");

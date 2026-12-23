@@ -61,13 +61,17 @@ DTBs with private GPIO and reset resources are incompatible.
   is supported. No CLKPWR wake source is changed.
 * Pinctrl owns banks A-E after early board power setup. RGMII, SDMMC2,
   I2S0 and I2C0 use fixed pin groups. B8 and E22 reset the USB hub and
-  PHY. Only the six verified GPIO lines are available. ALIVE has
-  separate registers and remains under early board control.
+  PHY. Main pins A0 through E31 support alt0 through alt3.
+  GPIO offsets 0..159 are bank * 32 + pin, followed by ALIVE0..5 at
+  160..165. Reserved boot and power lines are excluded by the DT.
+  GPIO interrupts use two cells (offset and IRQ type). ALIVE write
+  access is gated and its power rails retain the early boot settings.
 * I2C3 uses i2c-gpio on C15/C16 for AXP228 at 0x34, as on the OEM board.
   The cpufreq driver checks the initial supply before registering.
-* I2C0 on D2/D3 uses the hardware controller and a GPIO-assisted STOP.
-  The adapter only accepts single nonempty messages. The WM8960 NACKs
-  reads, so validation covers writes only.
+* I2C0/1/2 use D2/D3, D4/D5 and D6/D7. Single messages use hardware
+  with GPIO-assisted STOP. The SoC lacks repeated START, so combined
+  transfers use i2c-algo-bit in open-drain mode on the same pins.
+  Only nonempty 7-bit messages are supported.
 
 Analog audio on microSD
 -----------------------

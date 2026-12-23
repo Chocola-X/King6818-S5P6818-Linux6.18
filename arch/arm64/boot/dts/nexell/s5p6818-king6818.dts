@@ -155,7 +155,22 @@
 			compatible = "nexell,s5p6818-pinctrl";
 			reg = <0xc001a000 0x68>, <0xc001b000 0x68>,
 			      <0xc001c000 0x68>, <0xc001d000 0x68>,
-			      <0xc001e000 0x68>;
+			      <0xc001e000 0x68>, <0xc0010800 0x120>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			#address-cells = <0>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SPI 53 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 54 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 55 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 56 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 57 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 4 IRQ_TYPE_LEVEL_HIGH>;
+			/* SD0, power controls, SD2, audio, UART0, RGMII, ALIVE rails. */
+			gpio-reserved-ranges = <29 1>, <31 1>, <33 1>, <35 1>,
+				<37 1>, <39 1>, <56 1>, <81 7>, <91 2>,
+				<105 6>, <114 1>, <135 5>, <142 8>, <152 1>,
+				<162 2>, <165 1>;
 			gpio-controller;
 			#gpio-cells = <2>;
 
@@ -174,14 +189,49 @@
 				groups = "i2s0";
 			};
 
-			i2c_pins: i2c0-pins {
+			i2c0_pins: i2c0-pins {
 				function = "i2c0";
 				groups = "i2c0";
 			};
 
-			i2c_stop: i2c0-stop-pins {
+			i2c0_stop: i2c0-stop-pins {
 				function = "i2c0-stop";
 				groups = "i2c0-stop";
+			};
+
+			i2c0_gpio: i2c0-gpio-pins {
+				function = "i2c0-gpio";
+				groups = "i2c0-gpio";
+			};
+
+			i2c1_pins: i2c1-pins {
+				function = "i2c1";
+				groups = "i2c1";
+			};
+
+			i2c1_stop: i2c1-stop-pins {
+				function = "i2c1-stop";
+				groups = "i2c1-stop";
+			};
+
+			i2c1_gpio: i2c1-gpio-pins {
+				function = "i2c1-gpio";
+				groups = "i2c1-gpio";
+			};
+
+			i2c2_pins: i2c2-pins {
+				function = "i2c2";
+				groups = "i2c2";
+			};
+
+			i2c2_stop: i2c2-stop-pins {
+				function = "i2c2-stop";
+				groups = "i2c2-stop";
+			};
+
+			i2c2_gpio: i2c2-gpio-pins {
+				function = "i2c2-gpio";
+				groups = "i2c2-gpio";
 			};
 		};
 

@@ -67,6 +67,8 @@
 	aliases {
 		mmc1 = &emmc;
 		i2c0 = &i2c0;
+		i2c1 = &i2c1;
+		i2c2 = &i2c2;
 		i2c3 = &i2c3;
 	};
 
@@ -259,9 +261,10 @@
 			clocks = <&pclk>;
 			resets = <&rst 20>;
 			clock-frequency = <100000>;
-			pinctrl-names = "default", "stop";
-			pinctrl-0 = <&i2c_pins>;
-			pinctrl-1 = <&i2c_stop>;
+			pinctrl-names = "default", "stop", "gpio";
+			pinctrl-0 = <&i2c0_pins>;
+			pinctrl-1 = <&i2c0_stop>;
+			pinctrl-2 = <&i2c0_gpio>;
 			scl-gpios = <&pads 98 GPIO_ACTIVE_HIGH>;
 			sda-gpios = <&pads 99 GPIO_ACTIVE_HIGH>;
 			#address-cells = <1>;
@@ -281,6 +284,38 @@
 				wlf,gpio-cfg = <1 0>;
 				#sound-dai-cells = <0>;
 			};
+		};
+
+		i2c1: i2c@c00a5000 {
+			compatible = "nexell,s5p6818-i2c";
+			reg = <0xc00a5000 0x14>, <0xc00af000 4>;
+			clocks = <&pclk>;
+			resets = <&rst 21>;
+			clock-frequency = <100000>;
+			pinctrl-names = "default", "stop", "gpio";
+			pinctrl-0 = <&i2c1_pins>;
+			pinctrl-1 = <&i2c1_stop>;
+			pinctrl-2 = <&i2c1_gpio>;
+			scl-gpios = <&pads 100 GPIO_ACTIVE_HIGH>;
+			sda-gpios = <&pads 101 GPIO_ACTIVE_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+
+		i2c2: i2c@c00a6000 {
+			compatible = "nexell,s5p6818-i2c";
+			reg = <0xc00a6000 0x14>, <0xc00b0000 4>;
+			clocks = <&pclk>;
+			resets = <&rst 22>;
+			clock-frequency = <100000>;
+			pinctrl-names = "default", "stop", "gpio";
+			pinctrl-0 = <&i2c2_pins>;
+			pinctrl-1 = <&i2c2_stop>;
+			pinctrl-2 = <&i2c2_gpio>;
+			scl-gpios = <&pads 102 GPIO_ACTIVE_HIGH>;
+			sda-gpios = <&pads 103 GPIO_ACTIVE_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 	};
 };
