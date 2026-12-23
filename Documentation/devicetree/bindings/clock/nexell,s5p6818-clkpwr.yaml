@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/clock/nexell,s5p6818-clkpwr.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Nexell S5P6818 clock and power controller on KING6818
+
+maintainers:
+  - Neko <neko@localhost.localdomain>
+
+description: |
+  The controller supplies the system and display bus clocks. The existing
+  KING6818 CPU frequency driver owns PLL1 and checks the console clock
+  before changing frequency. The clock IDs are in
+  dt-bindings/clock/nexell,s5p6818-clkpwr.h.
+
+properties:
+  compatible:
+    items:
+      - const: nexell,s5p6818-clkpwr
+      - const: king,king6818-cpufreq
+
+  reg:
+    items:
+      - description: CLKPWR registers through CLKDIVREG8
+      - description: UART clock generator
+
+  clocks:
+    maxItems: 1
+
+  "#clock-cells":
+    const: 1
+
+  king,pmic-bus:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: I2C bus hosting the AXP228.
+
+  king,emmc-boot:
+    type: boolean
+    description: The boot firmware configured SDHC2 as the root device.
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - "#clock-cells"
+  - king,pmic-bus
+
+additionalProperties: false
