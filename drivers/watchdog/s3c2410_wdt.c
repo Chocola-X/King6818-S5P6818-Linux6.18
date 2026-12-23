@@ -29,6 +29,7 @@
 #include <linux/delay.h>
 #include <linux/math64.h>
 #include <linux/reset.h>
+#include <linux/reboot.h>
 
 #define S3C2410_WTCON		0x00
 #define S3C2410_WTDAT		0x04
@@ -214,6 +215,10 @@ static const struct s3c2410_wdt_variant drv_data_s3c2410 = {
 };
 
 #ifdef CONFIG_OF
+static const struct s3c2410_wdt_variant drv_data_s5p6818 = {
+	.quirks = QUIRK_HAS_WTCLRINT_REG,
+};
+
 static const struct s3c2410_wdt_variant drv_data_s3c6410 = {
 	.quirks = QUIRK_HAS_WTCLRINT_REG,
 };
@@ -382,7 +387,7 @@ static const struct of_device_id s3c2410_wdt_match[] = {
 	{ .compatible = "samsung,s3c2410-wdt",
 	  .data = &drv_data_s3c2410 },
 	{ .compatible = "nexell,s5p6818-wdt",
-	  .data = &drv_data_s3c6410 },
+	  .data = &drv_data_s5p6818 },
 	{ .compatible = "samsung,s3c6410-wdt",
 	  .data = &drv_data_s3c6410 },
 	{ .compatible = "samsung,exynos5250-wdt",
@@ -566,6 +571,11 @@ static int s3c2410wdt_start(struct watchdog_device *wdd)
 	} else {
 		wtcon &= ~S3C2410_WTCON_INTEN;
 		wtcon |= S3C2410_WTCON_RSTEN;
+		/* The S5P6818 BSP arms both outputs. Clear stale IRQs first. */
+		if (wdt->drv_data == &drv_data_s5p6818) {
+			writel(1, wdt->reg_base + S3C2410_WTCLRINT);
+			wtcon |= S3C2410_WTCON_INTEN;
+		}
 	}
 
 	dev_dbg(wdt->dev, "Starting watchdog: count=0x%08x, wtcon=%08lx\n",
@@ -681,7 +691,19 @@ static const struct watchdog_device s3c2410_wdd = {
 
 static irqreturn_t s3c2410wdt_irq(int irqno, void *param)
 {
-	struct s3c2410_wdt *wdt = platform_get_drvdata(param);
+	struct s3c2410_wdt *wdt = param;
+
+	if (wdt->drv_data == &drv_data_s5p6818 && !soft_noboot) {
+		u32 con = readl(wdt->reg_base + S3C2410_WTCON);
+
+		writel(1, wdt->reg_base + S3C2410_WTCLRINT);
+		/* Reset output alone failed on KING6818. Never feed on expiry. */
+		if ((con & S3C2410_WTCON_ENABLE) && (con & S3C2410_WTCON_RSTEN)) {
+			dev_emerg(wdt->dev, "watchdog timeout, requesting restart\n");
+			emergency_restart();
+		}
+		return IRQ_HANDLED;
+	}
 
 	dev_info(wdt->dev, "watchdog timer expired (irq)\n");
 
@@ -857,7 +879,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 	}
 
 	ret = devm_request_irq(dev, wdt_irq, s3c2410wdt_irq, 0,
-			       pdev->name, pdev);
+			       pdev->name, wdt);
 	if (ret != 0)
 		return dev_err_probe(dev, ret, "failed to install irq (%d)\n", ret);
 
