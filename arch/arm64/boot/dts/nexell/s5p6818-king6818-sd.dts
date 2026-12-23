@@ -22,7 +22,6 @@
 	};
 
 	soc {
-		/delete-node/ watchdog@c0019000;
 	};
 };
 
