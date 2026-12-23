@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/nexell,s5p6818-hdmi-display.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Nexell S5P6818 primary display pipeline with HDMI output
+
+maintainers:
+  - Neko <neko@localhost.localdomain>
+
+description: |
+  The primary Multi-Layer Controller feeds Display Controller 0 and
+  the HDMI transmitter. Firmware configures the routing and clocks,
+  and reserves contiguous memory for the RGB1 scanout buffer.
+
+properties:
+  compatible:
+    const: nexell,s5p6818-hdmi-display
+
+  reg:
+    items:
+      - description: MLC0
+      - description: DPC0
+      - description: Display top HDMI sync registers
+      - description: HDMI link
+      - description: HDMI PHY
+
+  reg-names:
+    items:
+      - const: mlc
+      - const: dpc
+      - const: sync
+      - const: hdmi
+      - const: phy
+
+  clocks:
+    maxItems: 3
+    minItems: 3
+
+  clock-names:
+    items:
+      - const: bus
+      - const: display
+      - const: hdmi
+
+  ddc-i2c-bus:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: I2C controller connected to the HDMI DDC pins.
+
+  memory-region:
+    maxItems: 1
+    description: Reserved scanout memory, at least 1920 x 1080 x 4 bytes.
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - clocks
+  - clock-names
+  - ddc-i2c-bus
+  - memory-region
+
+additionalProperties: false
