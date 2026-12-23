@@ -48,7 +48,7 @@ Board resources
 ---------------
 
 Install matching Image, DTB and modules. The platform DT describes the
-reset controller, the main GPIO banks and two I2C buses. Older board
+reset controller, the main GPIO banks and four I2C buses. Older board
 DTBs with private GPIO and reset resources are incompatible.
 
 * Use reset-simple for the 70 active-low lines at 0xc0012000. GMAC has
@@ -72,6 +72,22 @@ DTBs with private GPIO and reset resources are incompatible.
   with GPIO-assisted STOP. The SoC lacks repeated START, so combined
   transfers use i2c-algo-bit in open-drain mode on the same pins.
   Only nonempty 7-bit messages are supported.
+
+Display handoff
+---------------
+
+CLKPWR publishes the firmware PLL0, system and display dividers as
+read-only clocks. The CPU frequency driver still controls PLL1. I2C0,
+I2C1 and I2C2 use the system peripheral clock.
+
+The s5p6818 DRM module takes over MLC0 RGB1, DPC0 and HDMI from the
+boot loader. It requires a running pipeline and the reserved 8 MiB
+framebuffer. The connector polls HPD and uses I2C0 for DDC. It supports
+CTA 720p60 and 1080p60, with 720p60 as the missing EDID fallback.
+With no sink the fbdev client can defer setup until the first hotplug.
+The virtual framebuffer size does not indicate the active signal mode.
+Check the HDMI connector and DRM CRTC state instead. To keep the
+firmware console, boot with module_blacklist=s5p6818.
 
 Analog audio on microSD
 -----------------------

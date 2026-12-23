@@ -19,6 +19,7 @@
 #include <drm/drm_damage_helper.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_edid.h>
+#include <drm/drm_fb_helper.h>
 #include <drm/drm_fbdev_shmem.h>
 #include <drm/drm_format_helper.h>
 #include <drm/drm_fourcc.h>
@@ -379,13 +380,31 @@ static const struct drm_mode_config_funcs nx_mode_funcs = {
 	.atomic_commit = drm_atomic_helper_commit,
 };
 
+#ifdef CONFIG_DRM_FBDEV_EMULATION
+static int nx_fbdev_probe(struct drm_fb_helper *helper,
+			  struct drm_fb_helper_surface_size *sizes)
+{
+	/*
+	 * The fbdev client uses the original backing store dimensions to
+	 * filter modes on hotplug. Leave the visible console size intact,
+	 * but allow a 1080p sink to replace a 720p sink without rebooting.
+	 */
+	sizes->surface_width = helper->dev->mode_config.max_width;
+	sizes->surface_height = helper->dev->mode_config.max_height;
+
+	return drm_fbdev_shmem_driver_fbdev_probe(helper, sizes);
+}
+#endif
+
 DEFINE_DRM_GEM_FOPS(nx_fops);
 
 static const struct drm_driver nx_driver = {
 	.driver_features = DRIVER_GEM | DRIVER_MODESET | DRIVER_ATOMIC,
 	.fops = &nx_fops,
 	DRM_GEM_SHMEM_DRIVER_OPS,
-	DRM_FBDEV_SHMEM_DRIVER_OPS,
+#ifdef CONFIG_DRM_FBDEV_EMULATION
+	.fbdev_probe = nx_fbdev_probe,
+#endif
 	.name = "s5p6818",
 	.desc = "Nexell S5P6818 HDMI",
 	.major = 1,
