@@ -28,6 +28,7 @@
 #include <linux/regmap.h>
 #include <linux/delay.h>
 #include <linux/math64.h>
+#include <linux/reset.h>
 
 #define S3C2410_WTCON		0x00
 #define S3C2410_WTDAT		0x04
@@ -380,6 +381,8 @@ static const struct of_device_id s3c2410_wdt_match[] = {
 	  .data = &drv_data_gs101_cl0 },
 	{ .compatible = "samsung,s3c2410-wdt",
 	  .data = &drv_data_s3c2410 },
+	{ .compatible = "nexell,s5p6818-wdt",
+	  .data = &drv_data_s3c6410 },
 	{ .compatible = "samsung,s3c6410-wdt",
 	  .data = &drv_data_s3c6410 },
 	{ .compatible = "samsung,exynos5250-wdt",
@@ -795,6 +798,17 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 					     "syscon regmap lookup failed.\n");
 	}
 
+	if (of_device_is_compatible(dev->of_node, "nexell,s5p6818-wdt")) {
+		struct reset_control *rst;
+
+		rst = devm_reset_control_array_get_exclusive(dev);
+		if (IS_ERR(rst))
+			return dev_err_probe(dev, PTR_ERR(rst), "watchdog resets\n");
+		ret = reset_control_deassert(rst);
+		if (ret)
+			return ret;
+	}
+
 	wdt_irq = platform_get_irq(pdev, 0);
 	if (wdt_irq < 0)
 		return wdt_irq;
@@ -848,7 +862,9 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, ret, "failed to install irq (%d)\n", ret);
 
 	watchdog_set_nowayout(&wdt->wdt_device, nowayout);
-	watchdog_set_restart_priority(&wdt->wdt_device, 128);
+	/* Prefer the existing PSCI restart path on KING6818. */
+	watchdog_set_restart_priority(&wdt->wdt_device,
+		of_device_is_compatible(dev->of_node, "nexell,s5p6818-wdt") ? 0 : 128);
 
 	wdt->wdt_device.bootstatus = s3c2410wdt_get_bootstatus(wdt);
 	wdt->wdt_device.parent = dev;
