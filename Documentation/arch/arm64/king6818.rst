@@ -4,8 +4,8 @@ KING6818 2 GiB (S5P6818)
 ========================
 
 This board port targets Linux 6.18.68 and the two-rank DDR3 KING6818.
-The board owner reported successful software restarts from both microSD
-and eMMC with this configuration. The standalone eMMC DT below replaces
+The platform drivers were tested from microSD. Earlier builds also
+booted from eMMC. The standalone eMMC DT below replaces
 the equivalent property edits formerly performed by the image builder.
 
 Build from the kernel source directory with an AArch64 cross toolchain::
@@ -44,13 +44,35 @@ Restart and clock constraints
   parameter max_mhz=1400 or disable CONFIG_KING6818_OC_1500. Simply disabling
   runtime boost retains the lower voltage table for this sample.
 
+Board resources
+---------------
+
+Install matching Image, DTB and modules. The platform DT describes the
+reset controller, the main GPIO banks and two I2C buses. Older board
+DTBs with private GPIO and reset resources are incompatible.
+
+* Use reset-simple for the 70 active-low lines at 0xc0012000. GMAC has
+  a dedicated reset pulse. The peripheral clocks and I2S only release
+  their own reset line. The S3C6410-style watchdog uses resets 58/59
+  and PCLK. It is inactive by default. Do not open /dev/watchdog0
+  just to check its status.
+* The RTC counts unsigned UTC seconds. HCTOSYS is off until retention
+  across power loss is verified. Only the running-system alarm IRQ
+  is supported. No CLKPWR wake source is changed.
+* Pinctrl owns banks A-E after early board power setup. RGMII, SDMMC2,
+  I2S0 and I2C0 use fixed pin groups. B8 and E22 reset the USB hub and
+  PHY. Only the six verified GPIO lines are available. ALIVE has
+  separate registers and remains under early board control.
+* I2C3 uses i2c-gpio on C15/C16 for AXP228 at 0x34, as on the OEM board.
+  The cpufreq driver checks the initial supply before registering.
+* I2C0 on D2/D3 uses the hardware controller and a GPIO-assisted STOP.
+  The adapter only accepts single nonempty messages. The WM8960 NACKs
+  reads, so validation covers writes only.
+
 Analog audio on microSD
 -----------------------
 
-The tested SD setup uses LOCALVERSION=-audio for a separate modules
-directory. Install the matching Image, DTB and modules together. The
-king6818 module registers I2S0 and a software I2C bus on GPIO D2/D3.
-This leaves the PMIC bus on C15/C16 alone. WM8960 at address 0x1a
+The king6818 module registers I2S0. WM8960 at address 0x1a
 receives MCLK, bit and frame clocks from I2S0. The nominal frame
 rate is 800 MHz / 65 / 256 (about 48077 Hz). Only DACLRC is wired
 to D12, so wlf,shared-lrclk is needed for capture with playback
