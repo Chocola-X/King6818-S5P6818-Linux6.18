@@ -31,6 +31,13 @@ config DEBUG_PINCTRL
 	help
 	  Say Y here to add some extra checks and diagnostics to PINCTRL calls.
 
+config PINCTRL_S5P6818
+	bool "Nexell S5P6818 main GPIO banks"
+	depends on ARCH_NEXELL
+	select PINMUX
+	select GENERIC_PINCONF
+	select GPIOLIB
+
 config PINCTRL_AMD
 	bool "AMD GPIO pin control"
 	depends on HAS_IOMEM
