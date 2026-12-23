@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "s5p6818-king6818.dts"
+#include <dt-bindings/clock/nexell,s5p6818-clkpwr.h>
 
 / {
 	model = "KING6818 2G Debian SD";
 	king,pro6818-usb-power;
+
+	xtal: clock-xtal {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+	};
+
 	chosen {
 		#address-cells = <1>;
 		#size-cells = <1>;
@@ -83,8 +91,10 @@
 	};
 
 	soc {
-		cpufreq@c0010000 {
-			compatible = "king,king6818-cpufreq";
+		clkpwr: cpufreq@c0010000 {
+			compatible = "nexell,s5p6818-clkpwr", "king,king6818-cpufreq";
+			#clock-cells = <1>;
+			clocks = <&xtal>;
 			reg = <0xc0010000 0x44>, <0xc00a9000 8>;
 			king,pmic-bus = <&i2c3>;
 		};
@@ -258,7 +268,7 @@
 		i2c0: i2c@c00a4000 {
 			compatible = "nexell,s5p6818-i2c";
 			reg = <0xc00a4000 0x14>, <0xc00ae000 4>;
-			clocks = <&pclk>;
+			clocks = <&clkpwr S5P6818_PCLK>;
 			resets = <&rst 20>;
 			clock-frequency = <100000>;
 			pinctrl-names = "default", "stop", "gpio";
@@ -289,7 +299,7 @@
 		i2c1: i2c@c00a5000 {
 			compatible = "nexell,s5p6818-i2c";
 			reg = <0xc00a5000 0x14>, <0xc00af000 4>;
-			clocks = <&pclk>;
+			clocks = <&clkpwr S5P6818_PCLK>;
 			resets = <&rst 21>;
 			clock-frequency = <100000>;
 			pinctrl-names = "default", "stop", "gpio";
@@ -305,7 +315,7 @@
 		i2c2: i2c@c00a6000 {
 			compatible = "nexell,s5p6818-i2c";
 			reg = <0xc00a6000 0x14>, <0xc00b0000 4>;
-			clocks = <&pclk>;
+			clocks = <&clkpwr S5P6818_PCLK>;
 			resets = <&rst 22>;
 			clock-frequency = <100000>;
 			pinctrl-names = "default", "stop", "gpio";
