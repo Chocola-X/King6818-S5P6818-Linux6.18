@@ -265,6 +265,20 @@
 			dma-names = "tx", "rx";
 		};
 
+		hdmi: display@c0102000 {
+			compatible = "nexell,s5p6818-hdmi-display";
+			reg = <0xc0102000 0x100>, <0xc0102800 0x150>,
+			      <0xc0101014 0x10>, <0xc0200000 0x10200>,
+			      <0xc00f0000 0x84>;
+			reg-names = "mlc", "dpc", "sync", "hdmi", "phy";
+			clocks = <&clkpwr S5P6818_DISP_BCLK>,
+				 <&clkpwr S5P6818_DISP_PCLK>,
+				 <&clkpwr S5P6818_HDMI_PCLK>;
+			clock-names = "bus", "display", "hdmi";
+			ddc-i2c-bus = <&i2c0>;
+			memory-region = <&scanout>;
+		};
+
 		i2c0: i2c@c00a4000 {
 			compatible = "nexell,s5p6818-i2c";
 			reg = <0xc00a4000 0x14>, <0xc00ae000 4>;

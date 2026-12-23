@@ -31,7 +31,7 @@
 		#size-cells = <1>;
 		ranges;
 
-		framebuffer@46000000 {
+		scanout: framebuffer@46000000 {
 			reg = <0x46000000 0x00800000>;
 			no-map;
 		};
