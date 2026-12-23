@@ -250,11 +250,12 @@ config ARCH_MVEBU
 	   - 98DX2530 SoC Family
 
 config ARCH_NEXELL
-	bool "Nexell S5P6818 experimental single-core support"
+	bool "Nexell S5P6818 support"
 	select CLKSRC_MMIO
+	select RESET_CONTROLLER
+	select RESET_SIMPLE
 	help
-	  Early KING6818 support using the peripheral timer in place
-	  of the architected counter. Boot with only CPU0 in the DT.
+	  KING6818 uses a peripheral timer and a shared reset controller.
 
 menuconfig ARCH_NXP
 	bool "NXP SoC support"

@@ -6,6 +6,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/reset.h>
 #include <sound/dmaengine_pcm.h>
 #include <sound/soc.h>
 
@@ -154,8 +155,12 @@ static int king_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct king_audio *a;
 	struct resource *res;
-	void __iomem *rst;
+	struct reset_control *rst;
 	int ret;
+
+	rst = devm_reset_control_get_exclusive(dev, NULL);
+	if (IS_ERR(rst))
+		return PTR_ERR(rst);
 
 	a = devm_kzalloc(dev, sizeof(*a), GFP_KERNEL);
 	if (!a)
@@ -188,14 +193,11 @@ static int king_probe(struct platform_device *pdev)
 	writel(64 << 5, a->clk + 4);
 	writel(7 << 2, a->clk + 12);
 	writel(BIT(2), a->clk);
-	rst = ioremap(0xc0012000, 4);
-	if (!rst) {
+	ret = reset_control_deassert(rst);
+	if (ret) {
 		writel(0, a->clk);
-		return -ENOMEM;
+		return ret;
 	}
-	update(rst, BIT(23), BIT(23));
-	readl(rst);
-	iounmap(rst);
 	udelay(10);
 	writel(0, a->i2s + CON);
 	writel(0, a->i2s + MODE);

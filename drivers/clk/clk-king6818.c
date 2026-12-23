@@ -6,6 +6,7 @@
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/reset.h>
 
 static void update(void __iomem *p, u32 mask, u32 bits)
 {
@@ -13,21 +14,22 @@ static void update(void __iomem *p, u32 mask, u32 bits)
 }
 
 /* Firmware leaves reset asserted. Never pulse an adjacent running device. */
-static int release_reset(unsigned int id)
+static int release_reset(struct platform_device *pdev)
 {
-	void __iomem *p = ioremap(0xc0012000 + 4 * (id / 32), 4);
-	u32 bit = BIT(id % 32);
+	struct reset_control *rst;
+	int ret;
 
-	if (!p)
-		return -ENOMEM;
-	update(p, bit, bit);
-	readl(p);
-	iounmap(p);
+	rst = devm_reset_control_get_exclusive(&pdev->dev, NULL);
+	if (IS_ERR(rst))
+		return PTR_ERR(rst);
+	ret = reset_control_deassert(rst);
+	if (ret)
+		return ret;
 	udelay(10);
 	return 0;
 }
 
-static int sdhc2_start(void __iomem *clk)
+static int sdhc2_start(void __iomem *clk, struct platform_device *pdev)
 {
 	void __iomem *gpio = ioremap(0xc001c000, 0x68);
 	u32 pins = GENMASK(23, 18);
@@ -42,7 +44,7 @@ static int sdhc2_start(void __iomem *clk)
 	iounmap(gpio);
 	writel(3 << 5, clk + 4); /* PLL0 / 4 */
 	writel(0xe, clk);
-	return release_reset(41);
+	return release_reset(pdev);
 }
 
 /* Preserve the tested B8 pulse for the external ports. On PRO6818
@@ -74,7 +76,7 @@ static int usb_start(void __iomem *clk, struct platform_device *pdev)
 	writel(65 << 5, clk + 4);
 	writel(7 << 2, clk + 12);
 	writel(BIT(2), clk);
-	ret = release_reset(56);
+	ret = release_reset(pdev);
 	if (ret)
 		return ret;
 
@@ -90,7 +92,7 @@ static int usb_start(void __iomem *clk, struct platform_device *pdev)
 	return hub_reset(pdev);
 }
 
-static int vr_start(void __iomem *clk)
+static int vr_start(void __iomem *clk, struct platform_device *pdev)
 {
 	void __iomem *req;
 	void __iomem *ack;
@@ -98,7 +100,7 @@ static int vr_start(void __iomem *clk)
 	int ret;
 
 	writel(3, clk);
-	ret = release_reset(65);
+	ret = release_reset(pdev);
 	if (ret)
 		return ret;
 	req = ioremap(0xc0011114, 4);
@@ -127,10 +129,10 @@ static int king_probe(struct platform_device *pdev)
 		return PTR_ERR(clk);
 	switch (rate) {
 	case 200000000:
-		ret = sdhc2_start(clk);
+		ret = sdhc2_start(clk, pdev);
 		break;
 	case 400000000:
-		ret = vr_start(clk);
+		ret = vr_start(clk, pdev);
 		break;
 	default:
 		ret = usb_start(clk, pdev);

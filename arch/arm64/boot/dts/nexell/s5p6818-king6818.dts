@@ -152,6 +152,12 @@
 		};
 
 
+		rst: reset-controller@c0012000 {
+			compatible = "nexell,s5p6818-reset";
+			reg = <0xc0012000 0xc>;
+			#reset-cells = <1>;
+		};
+
 		timer@c0017000 {
 			compatible = "nexell,s5p6818-timer";
 			reg = <0xc0017000 0x1000>;
@@ -179,8 +185,10 @@
 		gmac: ethernet@c0060000 {
 			compatible = "king,king6818-gmac";
 			reg = <0xc0060000 0x2000>, <0xc001e000 0x1000>,
-			      <0xc00c8000 0x1000>, <0xc0012008 0x4>;
-			reg-names = "mac", "gpioe", "clkgen10", "reset2";
+			      <0xc00c8000 0x1000>;
+			reg-names = "mac", "gpioe", "clkgen10";
+			resets = <&rst 64>;
+			reset-names = "gmac";
 			interrupts = <GIC_SPI 48 IRQ_TYPE_EDGE_RISING>;
 			interrupt-names = "macirq";
 			clocks = <&pclk>;

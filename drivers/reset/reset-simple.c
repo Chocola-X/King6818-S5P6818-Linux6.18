@@ -133,7 +133,14 @@ static const struct reset_simple_devdata reset_simple_active_low = {
 	.status_active_low = true,
 };
 
+static const struct reset_simple_devdata reset_simple_s5p6818 = {
+	.nr_resets = 70,
+	.active_low = true,
+	.status_active_low = true,
+};
+
 static const struct of_device_id reset_simple_dt_ids[] = {
+	{ .compatible = "nexell,s5p6818-reset", .data = &reset_simple_s5p6818 },
 	{ .compatible = "altr,stratix10-rst-mgr",
 		.data = &reset_simple_socfpga },
 	{ .compatible = "st,stm32-rcc", },

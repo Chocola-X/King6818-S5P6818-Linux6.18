@@ -4,6 +4,7 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/reset.h>
 
 #include "stmmac_platform.h"
 
@@ -20,7 +21,8 @@ static int king6818_probe(struct platform_device *pdev)
 {
 	struct plat_stmmacenet_data *plat;
 	struct stmmac_resources res;
-	void __iomem *gpio, *clk, *rst;
+	void __iomem *gpio, *clk;
+	struct reset_control *rst;
 	u32 pin, shift;
 	int ret;
 
@@ -37,7 +39,7 @@ static int king6818_probe(struct platform_device *pdev)
 	clk = devm_platform_ioremap_resource_byname(pdev, "clkgen10");
 	if (IS_ERR(clk))
 		return PTR_ERR(clk);
-	rst = devm_platform_ioremap_resource_byname(pdev, "reset2");
+	rst = devm_reset_control_get_exclusive(&pdev->dev, "gmac");
 	if (IS_ERR(rst))
 		return PTR_ERR(rst);
 
@@ -64,9 +66,13 @@ static int king6818_probe(struct platform_device *pdev)
 	nx_update(clk + 4, GENMASK(12, 1), 4 << 2);
 	nx_update(clk + 0xc, GENMASK(12, 1), 4 << 2);
 	nx_update(clk, BIT(2), BIT(2));
-	nx_update(rst, BIT(0), 0);
+	ret = reset_control_assert(rst);
+	if (ret)
+		return ret;
 	udelay(10);
-	nx_update(rst, BIT(0), BIT(0));
+	ret = reset_control_deassert(rst);
+	if (ret)
+		return ret;
 	nx_update(gpio, PHY_RST, 0);
 	msleep(10);
 	nx_update(gpio, PHY_RST, PHY_RST);

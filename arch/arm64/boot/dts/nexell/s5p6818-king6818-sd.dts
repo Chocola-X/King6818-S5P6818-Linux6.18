@@ -21,8 +21,6 @@
 		};
 	};
 
-	soc {
-	};
 };
 
 &sd {
@@ -79,6 +77,7 @@
 
 		emmc_clk: clock-controller@c00cd000 {
 			compatible = "king,king6818-sdhc2-clock";
+			resets = <&rst 41>;
 			reg = <0xc00cd000 0x10>;
 			#clock-cells = <0>;
 		};
@@ -103,6 +102,7 @@
 
 		usb_clk: clock-controller@c006b000 {
 			compatible = "king,king6818-usb-clock";
+			resets = <&rst 56>;
 			reg = <0xc006b000 0x10>, <0xc0011014 0x14>,
 			      <0xc001b000 0x28>;
 			#clock-cells = <0>;
@@ -126,6 +126,7 @@
 
 		vr_clk: clock-controller@c00c3000 {
 			compatible = "king,king6818-vr-clock";
+			resets = <&rst 65>;
 			reg = <0xc00c3000 4>;
 			#clock-cells = <0>;
 		};
@@ -229,6 +230,7 @@
 
 		i2s0: i2s@c0055000 {
 			compatible = "king,king6818-i2s0";
+			resets = <&rst 23>;
 			reg = <0xc0055000 0x18>, <0xc00b2000 0x10>,
 			      <0xc001d000 0x68>;
 			#sound-dai-cells = <0>;
