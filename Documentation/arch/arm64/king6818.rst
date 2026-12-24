@@ -4,8 +4,7 @@ KING6818 2 GiB (S5P6818)
 ========================
 
 This board port targets Linux 6.18.68 and the two-rank DDR3 KING6818.
-The platform drivers were tested from microSD. Earlier builds also
-booted from eMMC. The standalone eMMC DT below replaces
+The development system boots from eMMC or microSD. The standalone eMMC DT below replaces
 the equivalent property edits formerly performed by the image builder.
 
 Build from the kernel source directory with an AArch64 cross toolchain::
@@ -56,8 +55,8 @@ DTBs with private GPIO and reset resources are incompatible.
   and PCLK. It is inactive by default. Do not open /dev/watchdog0
   just to check its status.
 * The RTC counts unsigned UTC seconds. HCTOSYS is off until retention
-  across power loss is verified. Only the running-system alarm IRQ
-  is supported. No CLKPWR wake source is changed.
+  across power loss is verified. The RTC alarm is a wake IRQ for
+  suspend-to-idle. No CLKPWR power-down sequence is programmed.
 * Pinctrl owns banks A-E after early board power setup. RGMII, SDMMC0/2,
   I2S0 and I2C0 use fixed pin groups. B8 and E22 reset the USB hub and
   PHY. Main pins A0 through E31 support alt0 through alt3.
@@ -66,18 +65,43 @@ DTBs with private GPIO and reset resources are incompatible.
   GPIO interrupts use two cells (offset and IRQ type). ALIVE write
   access is gated and its power rails retain the early boot settings.
 * I2C3 uses i2c-gpio on C15/C16 for AXP228 at 0x34, as on the OEM board.
-  The cpufreq driver checks the initial supply before registering.
+  The AXP228 uses the AXP221-compatible MFD and regulator drivers.
+  ALIVE4 is the falling-edge interrupt input. The PMIC provides AC
+  presence and an IIO ADC. The reset button is not a power key.
+  The shared CPU supply is DCDC2. The regulator driver owns its selector
+  and CPUFreq verifies the voltage before raising the frequency.
+  Do not access the PMIC with forced I2C transfers. Keep the DDR,
+  core and ALIVE rails at their firmware settings.
 * I2C0/1/2 use D2/D3, D4/D5 and D6/D7. Single messages use hardware
   with GPIO-assisted STOP. The SoC lacks repeated START, so combined
   transfers use i2c-algo-bit in open-drain mode on the same pins.
   Only nonempty 7-bit messages are supported.
 
+Clock and power domains
+-----------------------
+
+CLKPWR exposes PLL0 through PLL3 and the nine divider chains. The
+fractional multiplier on PLL2 and PLL3 uses the upper 16 bits of the
+corresponding SSCG register. DDR and CCI rates are observational.
+Only CPUFreq changes PLL1. Both clusters share its rate and supply.
+Keep the console and both storage controllers on PLL0 when scaling.
+
+The timer, watchdog, thermal sensors, DMA, GMAC and I2C0 through I2C2
+use the bus peripheral clock. The external Ethernet RX clock remains
+under the control of the MAC glue driver. CLKGEN15 supplies the WM8960
+master clock. CLKGEN11 runs only while the SPDIF PCM is open.
+
+The thermal units share TIEOFF word 76. Use a common regmap for eFuse
+sensing. TMU0 retains the primary thermal policy. TMU1 adds a passive
+trip and does not replace the primary sensor.
+
+Use the freeze state for suspend-to-idle. The ARM64 idle path uses WFI.
+Do not infer support for CPU power gating or DDR self-refresh from
+a successful RTC alarm. The original 32-bit firmware resume trampoline
+is not a PSCI idle-state description.
+
 Display handoff
 ---------------
-
-CLKPWR publishes the firmware PLL0, system and display dividers as
-read-only clocks. The CPU frequency driver still controls PLL1. I2C0,
-I2C1 and I2C2 use the system peripheral clock.
 
 The s5p6818 DRM module takes over MLC0 RGB1, DPC0 and HDMI from the
 boot loader. It requires a running pipeline and the reserved 8 MiB
