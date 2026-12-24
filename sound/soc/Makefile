@@ -83,4 +83,4 @@ obj-$(CONFIG_SND_SOC)	+= ux500/
 obj-$(CONFIG_SND_SOC)	+= xilinx/
 obj-$(CONFIG_SND_SOC)	+= xtensa/
 obj-$(CONFIG_SND_SOC)	+= sdw_utils/
-obj-$(CONFIG_SND_SOC_KING6818) += nexell/
+obj-y += nexell/

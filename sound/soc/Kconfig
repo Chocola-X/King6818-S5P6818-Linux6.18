@@ -31,6 +31,17 @@ config SND_SOC_KING6818
 	help
 	  Stereo audio on the KING6818 carrier with WM8960 on I2C0.
 
+config SND_SOC_S5P6818_SPDIF
+	tristate "Nexell S5P6818 SPDIF transmitter"
+	depends on (ARCH_NEXELL || COMPILE_TEST) && OF && DMA_ENGINE
+	select SND_SOC_GENERIC_DMAENGINE_PCM
+	select SND_SOC_HDMI_CODEC
+	help
+	  Play stereo 48 kHz PCM through the S5P6818 SPDIF transmitter
+	  connected to the internal HDMI controller. This requires a
+	  PL080 DMA channel and a fixed PLL0 reference clock.
+	  To build a module named s5p6818-spdif, choose M here.
+
 config SND_SOC_AC97_BUS
 	bool
 
