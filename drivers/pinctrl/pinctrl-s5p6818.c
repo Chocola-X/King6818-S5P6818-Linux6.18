@@ -4,7 +4,9 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/irqchip/chained_irq.h>
+#include <linux/mfd/syscon.h>
 #include <linux/module.h>
+#include <linux/regmap.h>
 #include <linux/of.h>
 #include <linux/pinctrl/pinctrl.h>
 #include <linux/pinctrl/pinconf-generic.h>
@@ -28,6 +30,7 @@
 
 struct nx_pads {
 	void __iomem *base[6];
+	void __iomem *pmu;
 	unsigned int parents[6];
 	unsigned int map[166];
 	raw_spinlock_t lock;
@@ -471,12 +474,49 @@ static int nx_output(struct gpio_chip *gc, unsigned int pin, int value)
 	return nx_drive(gc, pin, value, 1);
 }
 
+/* ALIVE GPIO and the power switches share a write-enable register. */
+static int nx_pmu_read(void *ctx, unsigned int reg, unsigned int *val)
+{
+	struct nx_pads *p = ctx;
+
+	*val = readl(p->pmu + reg);
+	return 0;
+}
+
+static int nx_pmu_write(void *ctx, unsigned int reg, unsigned int val)
+{
+	struct nx_pads *p = ctx;
+	void __iomem *alive = p->base[5];
+	unsigned long flags;
+	u32 gate;
+
+	raw_spin_lock_irqsave(&p->lock, flags);
+	gate = readl(alive);
+	writel(gate | BIT(0) | BIT(1), alive);
+	writel(val, p->pmu + reg);
+	readl(p->pmu + reg);
+	writel(gate, alive);
+	raw_spin_unlock_irqrestore(&p->lock, flags);
+	return 0;
+}
+
+static const struct regmap_config nx_pmu_config = {
+	.reg_bits = 32,
+	.val_bits = 32,
+	.reg_stride = 4,
+	.max_register = 8,
+	.reg_read = nx_pmu_read,
+	.reg_write = nx_pmu_write,
+};
+
 static int nx_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct pinctrl_dev *pctldev;
+	struct regmap *pmu;
 	struct nx_pads *p;
 	unsigned int i;
+	int ret;
 
 	p = devm_kzalloc(dev, sizeof(*p), GFP_KERNEL);
 	if (!p)
@@ -529,7 +569,18 @@ static int nx_probe(struct platform_device *pdev)
 	p->gc.irq.init_valid_mask = nx_irq_valid;
 	p->gc.irq.handler = handle_bad_irq;
 	p->gc.irq.parent_handler = nx_parent;
-	return devm_gpiochip_add_data(dev, &p->gc, p);
+	ret = devm_gpiochip_add_data(dev, &p->gc, p);
+	if (ret || !platform_get_resource(pdev, IORESOURCE_MEM, 6))
+		return ret;
+
+	p->pmu = devm_platform_ioremap_resource(pdev, 6);
+	if (IS_ERR(p->pmu))
+		return PTR_ERR(p->pmu);
+	pmu = devm_regmap_init(dev, NULL, p, &nx_pmu_config);
+	if (IS_ERR(pmu))
+		return PTR_ERR(pmu);
+
+	return of_syscon_register_regmap(dev->of_node, pmu);
 }
 
 static const struct of_device_id nx_match[] = {

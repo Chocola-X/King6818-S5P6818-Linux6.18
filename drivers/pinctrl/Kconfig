@@ -34,6 +34,7 @@ config DEBUG_PINCTRL
 config PINCTRL_S5P6818
 	bool "Nexell S5P6818 main GPIO banks"
 	depends on ARCH_NEXELL
+	select MFD_SYSCON
 	select PINMUX
 	select GENERIC_PINCONF
 	select GPIOLIB

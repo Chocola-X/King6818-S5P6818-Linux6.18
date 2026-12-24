@@ -155,7 +155,8 @@
 			compatible = "nexell,s5p6818-pinctrl";
 			reg = <0xc001a000 0x68>, <0xc001b000 0x68>,
 			      <0xc001c000 0x68>, <0xc001d000 0x68>,
-			      <0xc001e000 0x68>, <0xc0010800 0x120>;
+			      <0xc001e000 0x68>, <0xc0010800 0x120>,
+			      <0xc0010d00 0x10>;
 			interrupt-controller;
 			#interrupt-cells = <2>;
 			#address-cells = <0>;
