@@ -22,6 +22,8 @@
 #include <linux/regmap.h>
 #include <linux/slab.h>
 
+#define AXP228_IC_TYPE		0x03
+
 static int axp20x_i2c_probe(struct i2c_client *i2c)
 {
 	struct axp20x_dev *axp20x;
@@ -44,6 +46,17 @@ static int axp20x_i2c_probe(struct i2c_client *i2c)
 		ret = PTR_ERR(axp20x->regmap);
 		dev_err(&i2c->dev, "regmap init failed: %d\n", ret);
 		return ret;
+	}
+
+	if (of_device_is_compatible(i2c->dev.of_node, "x-powers,axp228")) {
+		unsigned int id;
+
+		ret = regmap_read(axp20x->regmap, AXP228_IC_TYPE, &id);
+		if (ret)
+			return dev_err_probe(&i2c->dev, ret, "cannot read IC type\n");
+		if (id != 0x06)
+			return dev_err_probe(&i2c->dev, -ENODEV,
+					     "unexpected AXP228 ID %#x\n", id);
 	}
 
 	return axp20x_device_probe(axp20x);

@@ -136,6 +136,8 @@ static const struct regmap_range axp22x_writeable_ranges[] = {
 
 static const struct regmap_range axp22x_volatile_ranges[] = {
 	regmap_reg_range(AXP20X_PWR_INPUT_STATUS, AXP20X_PWR_OP_MODE),
+	/* Read back the actual CPU rail selector after voltage transitions. */
+	regmap_reg_range(AXP22X_DCDC2_V_OUT, AXP22X_DCDC2_V_OUT),
 	regmap_reg_range(AXP20X_IRQ1_EN, AXP20X_IRQ5_STATE),
 	regmap_reg_range(AXP22X_GPIO_STATE, AXP22X_GPIO_STATE),
 	regmap_reg_range(AXP22X_PMIC_TEMP_H, AXP20X_IPSOUT_V_HIGH_L),
