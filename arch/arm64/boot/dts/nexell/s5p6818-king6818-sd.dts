@@ -96,6 +96,76 @@
 		i2c-gpio,timeout-ms = <100>;
 		#address-cells = <1>;
 		#size-cells = <0>;
+
+		pmic: pmic@34 {
+			compatible = "x-powers,axp228", "x-powers,axp221";
+			reg = <0x34>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+			#address-cells = <0>;
+
+			regulators {
+				/* Preserve the measured firmware configuration. */
+				x-powers,dcdc-freq = <3000>;
+
+				dcdc1 {
+					regulator-name = "vcc-3v3-sys";
+					regulator-always-on;
+				};
+
+				vdd_arm: dcdc2 {
+					regulator-name = "vdd-arm";
+					regulator-min-microvolt = <1200000>;
+					regulator-max-microvolt = <1280000>;
+					regulator-always-on;
+				};
+
+				dcdc3 {
+					regulator-name = "vdd-core";
+					regulator-always-on;
+				};
+
+				dcdc4 {
+					regulator-name = "vcc-1v5-sys";
+					regulator-always-on;
+				};
+
+				dcdc5 {
+					regulator-name = "vdd-ddr";
+					regulator-always-on;
+				};
+
+				dc5ldo {
+					regulator-name = "dc5ldo";
+					regulator-always-on;
+				};
+
+				aldo1 {
+					regulator-name = "vcc-3v3-alive";
+					regulator-always-on;
+				};
+
+				aldo2 {
+					regulator-name = "vcc-1v8-alive";
+					regulator-always-on;
+				};
+
+				aldo3 {
+					regulator-name = "vcc-1v0-alive";
+					regulator-always-on;
+				};
+
+				dldo1 {
+					regulator-name = "vcc-wide";
+					regulator-always-on;
+				};
+
+				eldo1 {
+					regulator-name = "vcc-1v8-sys";
+					regulator-always-on;
+				};
+			};
+		};
 	};
 
 	soc {
@@ -104,7 +174,7 @@
 			#clock-cells = <1>;
 			clocks = <&xtal>;
 			reg = <0xc0010000 0x44>, <0xc00a9000 8>;
-			king,pmic-bus = <&i2c3>;
+			cpu-supply = <&vdd_arm>;
 		};
 
 		sd_clk: clock-controller@c00c5000 {

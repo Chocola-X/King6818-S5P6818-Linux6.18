@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* KING6818 2G SD firmware, 24 MHz input, one shared CPU PLL.
+/* KING6818 2G firmware, 24 MHz input, one shared CPU PLL.
  * Nexell 4.4 clk-s5pxx18-pll and S5P6818 manual 4.9.1.1, 4.9.1.4.
  * Voltage limits are specific to the measured IDS=11 RO=100 sample.
  */
 #include <linux/bitrev.h>
 #include <linux/cpufreq.h>
-#include <linux/i2c.h>
+#include <linux/regulator/consumer.h>
 #include <linux/of.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
@@ -15,8 +15,6 @@
 #define PLL1 0x0c
 #define NORMAL BIT(28)
 #define POWER_DOWN BIT(29)
-#define ARM_1200 30 /* DCDC2: 600 mV + 20 mV per step */
-#define ARM_1500 31 /* 1.5 GHz at 1.22 V (IDS=11 RO=100 sample) */
 
 static void __iomem *clk;
 #ifdef CONFIG_KING6818_OC_1500
@@ -30,37 +28,37 @@ static bool lab;
 module_param(lab, bool, 0400);
 MODULE_PARM_DESC(lab, "Allow temporary ASV group 1 voltage tests via boost");
 
-static struct i2c_client *axp;
-
-static int axp_read(u8 reg)
-{
-	return i2c_smbus_read_byte_data(axp, reg);
-}
+static struct regulator *cpu_supply;
 
 static ssize_t dcdc2_mv_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
-	int code = axp_read(0x22);
+	int uv = regulator_get_voltage(cpu_supply);
 
-	if (code < 0)
-		return code;
-	return sysfs_emit(buf, "%d\n", 600 + (code & 63) * 20);
+	if (uv < 0)
+		return uv;
+	return sysfs_emit(buf, "%d\n", uv / 1000);
 }
 static DEVICE_ATTR_RO(dcdc2_mv);
 
-static int rail(u8 code)
+static int rail(int uv)
 {
-	int old = axp_read(0x22);
+	int old = regulator_get_voltage(cpu_supply);
 	int ret;
 
-	if (old == code)
+	if (old < 0)
+		return old;
+	if (old < 1200000 || old > 1280000 || uv < 1200000 || uv > 1280000)
+		return -EIO;
+	if (old == uv)
 		return 0;
-	if (old < ARM_1200 || old > 34 || code < ARM_1200 || code > 34)
-		return -EIO;
-	ret = i2c_smbus_write_byte_data(axp, 0x22, code);
+
+	ret = regulator_set_voltage(cpu_supply, uv, uv);
+	if (ret)
+		return ret;
 	usleep_range(2000, 2500);
-	if (ret || axp_read(0x22) != code || axp_read(0x22) != code)
+	if (regulator_get_voltage(cpu_supply) != uv ||
+	    regulator_get_voltage(cpu_supply) != uv)
 		return -EIO;
-	pr_debug("king6818: DCDC2 readback %u mV\n", 600 + code * 20);
 	return 0;
 }
 
@@ -116,18 +114,18 @@ static struct cpufreq_frequency_table rates[13];
 /* Use a monotonic rail. Keep the boot voltage through 1400 MHz on the
  * tested OC sample. Stock builds use the original ASV voltages.
  */
-static u8 voltage_code(unsigned int khz)
+static int voltage_uv(unsigned int khz)
 {
 	if (max_mhz == 1500)
-		return khz == 1500000 ? ARM_1500 : ARM_1200;
-	return khz == 1400000 ? 34 : khz == 1300000 ? 32 : ARM_1200;
+		return khz == 1500000 ? 1220000 : 1200000;
+	return khz == 1400000 ? 1280000 : khz == 1300000 ? 1240000 : 1200000;
 }
 
 static int target(struct cpufreq_policy *policy, unsigned int index)
 {
 	unsigned int f = rates[index].frequency;
 	unsigned int old = get_rate(0);
-	u8 code = voltage_code(f);
+	int uv = voltage_uv(f);
 	int ret;
 
 	if (!old)
@@ -140,12 +138,12 @@ static int target(struct cpufreq_policy *policy, unsigned int index)
 		    temp <= 0 || temp >= 60000)
 			return -EAGAIN;
 	}
-	if (f > old && f > 1200000 && rail(code))
+	if (f > old && f > 1200000 && rail(uv))
 		return -EIO;
 	ret = set_pll(f);
 	if (ret || get_rate(0) != f)
 		return -EIO;
-	if (old > 1200000 && f < old && rail(code))
+	if (old > 1200000 && f < old && rail(uv))
 		pr_err("king6818: failed to restore DCDC2 after downclock\n");
 	return 0;
 }
@@ -153,6 +151,7 @@ static int target(struct cpufreq_policy *policy, unsigned int index)
 static int king_init(struct cpufreq_policy *policy)
 {
 	cpufreq_generic_init(policy, rates, 5000000);
+	policy->suspend_freq = 800000;
 	return 0;
 }
 
@@ -163,20 +162,19 @@ static struct cpufreq_driver king_driver = {
 	.verify = cpufreq_generic_frequency_table_verify,
 	.get = get_rate,
 	.target_index = target,
+	.suspend = cpufreq_generic_suspend,
 	.set_boost = cpufreq_boost_set_sw,
 };
 
 static void king_restore(void)
 {
-	if (!set_pll(800000) && get_rate(0) == 800000 && rail(ARM_1200))
+	if (!set_pll(800000) && get_rate(0) == 800000 && rail(1200000))
 		pr_err("king6818: DCDC2 restore failed\n");
 }
 
 static int king_probe(struct platform_device *pdev)
 {
 	void __iomem *uart, *sd, *ecid;
-	struct device_node *node;
-	struct i2c_adapter *adap;
 	u32 bin, fused;
 	int i, ret;
 
@@ -219,23 +217,14 @@ static int king_probe(struct platform_device *pdev)
 	if (readl(uart + 4) != 0x1e0)
 		return -EINVAL;
 
-	/* The board PMIC is on the separate open-drain GPIO bus. */
-	node = of_parse_phandle(pdev->dev.of_node, "king,pmic-bus", 0);
-	if (!node)
-		return -EINVAL;
-	adap = of_get_i2c_adapter_by_node(node);
-	of_node_put(node);
-	if (!adap)
-		return -EPROBE_DEFER;
-	if (!device_link_add(&pdev->dev, adap->dev.parent, DL_FLAG_AUTOREMOVE_CONSUMER)) {
-		i2c_put_adapter(adap);
-		return -EINVAL;
-	}
-	axp = devm_i2c_new_dummy_device(&pdev->dev, adap, 0x34);
-	i2c_put_adapter(adap);
-	if (IS_ERR(axp))
-		return PTR_ERR(axp);
-	if (axp_read(3) != 6 || axp_read(0x22) != ARM_1200 || axp_read(0x22) != ARM_1200)
+	/* Never accept a dummy regulator for the shared CPU rail. */
+	cpu_supply = devm_regulator_get_optional(&pdev->dev, "cpu");
+	if (IS_ERR(cpu_supply))
+		return dev_err_probe(&pdev->dev, PTR_ERR(cpu_supply),
+				     "CPU supply unavailable\n");
+	if (regulator_is_enabled(cpu_supply) <= 0 ||
+	    regulator_get_voltage(cpu_supply) != 1200000 ||
+	    regulator_get_voltage(cpu_supply) != 1200000)
 		return dev_err_probe(&pdev->dev, -EIO, "expected AXP228 DCDC2 1200 mV\n");
 	dev_info(&pdev->dev, "AXP228 DCDC2 1200 mV, PLL1 800 MHz, lab=%d, max=%u\n",
 		 lab, max_mhz);
