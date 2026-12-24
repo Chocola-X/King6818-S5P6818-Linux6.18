@@ -69,7 +69,6 @@ allOf:
             contains:
               enum:
                 - x-powers,axp15060
-                - x-powers,axp228
                 - x-powers,axp305
                 - x-powers,axp313a
                 - x-powers,axp323
