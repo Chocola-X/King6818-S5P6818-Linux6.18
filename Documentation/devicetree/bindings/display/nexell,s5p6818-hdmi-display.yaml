@@ -19,20 +19,31 @@ properties:
     const: nexell,s5p6818-hdmi-display
 
   reg:
+    minItems: 5
     items:
       - description: MLC0
       - description: DPC0
       - description: Display top HDMI sync registers
       - description: HDMI link
       - description: HDMI PHY
+      - description: Internal SPDIF receiver
+      - description: HDMI audio input multiplexer
+      - description: Display top SPDIF sampling clock generator
 
   reg-names:
+    minItems: 5
     items:
       - const: mlc
       - const: dpc
       - const: sync
       - const: hdmi
       - const: phy
+      - const: spdif-in
+      - const: audio-mux
+      - const: audio-clk
+
+  "#sound-dai-cells":
+    const: 0
 
   clocks:
     maxItems: 3
@@ -60,5 +71,21 @@ required:
   - clock-names
   - ddc-i2c-bus
   - memory-region
+
+if:
+  required:
+    - "#sound-dai-cells"
+then:
+  properties:
+    reg:
+      minItems: 8
+    reg-names:
+      minItems: 8
+else:
+  properties:
+    reg:
+      maxItems: 5
+    reg-names:
+      maxItems: 5
 
 additionalProperties: false
