@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* S5P6818 main GPIO banks. ALIVE has a different register model. */
 #include <linux/gpio/driver.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/irqchip/chained_irq.h>
 #include <linux/module.h>
