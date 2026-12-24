@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* S5P6818 TMU0. Use the vendor BSP's 25 C trim and poll without IRQs. */
+/* S5P6818 TMU. Use the vendor BSP's 25 C trim and poll without IRQs. */
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/iopoll.h>
+#include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/regmap.h>
 #include <linux/thermal.h>
 
 #include "thermal_hwmon.h"
@@ -18,12 +20,13 @@
 #define TMU_GAIN	GENMASK(11, 8)
 #define TMU_FILTER	GENMASK(15, 13)
 #define TMU_REF		GENMASK(28, 24)
-#define SENSE_START	BIT(0)
-#define SENSE_DONE	BIT(3)
+#define SENSE_START(n)	BIT(n)
+#define SENSE_DONE(n)	BIT(3 + (n))
 
 struct nx_tmu {
 	void __iomem *base;
-	void __iomem *sense;
+	struct regmap *sense;
+	unsigned int id;
 	u32 saved_ctrl;
 	bool started;
 	int trim;
@@ -51,7 +54,26 @@ static void nx_restore(void *data)
 
 	writel(t->saved_ctrl, t->base + TMU_CONTROL);
 	if (t->started)
-		writel(readl(t->sense) & ~SENSE_START, t->sense);
+		regmap_clear_bits(t->sense, 0, SENSE_START(t->id));
+}
+
+static struct regmap *nx_tmu_sense(struct platform_device *pdev)
+{
+	static const struct regmap_config config = {
+		.reg_bits = 32,
+		.val_bits = 32,
+	};
+	struct device *dev = &pdev->dev;
+	void __iomem *base;
+
+	if (device_property_present(dev, "nexell,tieoff"))
+		return syscon_regmap_lookup_by_phandle(dev->of_node, "nexell,tieoff");
+
+	/* Legacy single-sensor DT has a private mapping of TIEOFF word 76. */
+	base = devm_platform_ioremap_resource_byname(pdev, "sense");
+	if (IS_ERR(base))
+		return ERR_CAST(base);
+	return devm_regmap_init_mmio(dev, base, &config);
 }
 
 static int nx_tmu_probe(struct platform_device *pdev)
@@ -70,7 +92,8 @@ static int nx_tmu_probe(struct platform_device *pdev)
 	t->base = devm_platform_ioremap_resource_byname(pdev, "tmu");
 	if (IS_ERR(t->base))
 		return PTR_ERR(t->base);
-	t->sense = devm_platform_ioremap_resource_byname(pdev, "sense");
+	t->id = of_device_is_compatible(dev->of_node, "nexell,s5p6818-tmu1");
+	t->sense = nx_tmu_sense(pdev);
 	if (IS_ERR(t->sense))
 		return PTR_ERR(t->sense);
 
@@ -83,13 +106,13 @@ static int nx_tmu_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	/* TIEOFF word 76, bit 0 selects TMU0 eFuse sensing only. */
-	v = readl(t->sense);
-	if (!(v & SENSE_START)) {
-		t->started = true;
-		writel(v | SENSE_START, t->sense);
-	}
-	ret = readl_poll_timeout(t->sense, v, v & SENSE_DONE, 100, 20000);
+	/* Both sensors share a register with independent start/done bits. */
+	ret = regmap_update_bits_check(t->sense, 0, SENSE_START(t->id),
+				       SENSE_START(t->id), &t->started);
+	if (ret)
+		return ret;
+	ret = regmap_read_poll_timeout(t->sense, 0, v, v & SENSE_DONE(t->id),
+				       100, 20000);
 	t->trim = readb(t->base + TMU_TRIMINFO);
 	if (ret || t->trim < 16 || t->trim > 76) {
 		dev_warn(dev, "sense=%#x trim=%d, using BSP fallback 45\n",
@@ -123,6 +146,7 @@ static int nx_tmu_probe(struct platform_device *pdev)
 
 static const struct of_device_id nx_tmu_match[] = {
 	{ .compatible = "nexell,s5p6818-tmu0" },
+	{ .compatible = "nexell,s5p6818-tmu1" },
 	{}
 };
 MODULE_DEVICE_TABLE(of, nx_tmu_match);
@@ -136,5 +160,5 @@ static struct platform_driver nx_tmu_driver = {
 };
 module_platform_driver(nx_tmu_driver);
 
-MODULE_DESCRIPTION("Nexell S5P6818 TMU0 temperature sensor");
+MODULE_DESCRIPTION("Nexell S5P6818 TMU temperature sensors");
 MODULE_LICENSE("GPL");

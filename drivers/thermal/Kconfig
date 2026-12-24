@@ -506,8 +506,9 @@ config KHADAS_MCU_FAN_THERMAL
 	  by the Microcontroller found on the Khadas VIM boards.
 
 config S5P6818_TMU
-	tristate "Nexell S5P6818 TMU0 sensor"
+	tristate "Nexell S5P6818 TMU sensors"
 	depends on ARCH_NEXELL && THERMAL_OF
+	select MFD_SYSCON
 	help
 	  Poll the on-die temperature sensor on S5P6818 using the
 	  factory single-point calibration and the thermal framework.

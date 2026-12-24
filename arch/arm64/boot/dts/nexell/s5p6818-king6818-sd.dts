@@ -76,10 +76,26 @@
 
 / {
 	soc {
+		tmu_tieoff: syscon@c0011130 {
+			compatible = "nexell,s5p6818-tmu-tieoff", "syscon";
+			reg = <0xc0011130 4>;
+		};
+
 		tmu0: thermal-sensor@c0096000 {
 			compatible = "nexell,s5p6818-tmu0";
-			reg = <0xc0096000 0x100>, <0xc0011130 4>;
-			reg-names = "tmu", "sense";
+			reg = <0xc0096000 0x100>;
+			reg-names = "tmu";
+			nexell,tieoff = <&tmu_tieoff>;
+			clocks = <&clkpwr S5P6818_PCLK>;
+			clock-names = "tmu_apbif";
+			#thermal-sensor-cells = <0>;
+		};
+
+		tmu1: thermal-sensor@c0097000 {
+			compatible = "nexell,s5p6818-tmu1";
+			reg = <0xc0097000 0x100>;
+			reg-names = "tmu";
+			nexell,tieoff = <&tmu_tieoff>;
 			clocks = <&clkpwr S5P6818_PCLK>;
 			clock-names = "tmu_apbif";
 			#thermal-sensor-cells = <0>;
@@ -97,6 +113,27 @@
 					temperature = <95000>;
 					hysteresis = <5000>;
 					type = "critical";
+				};
+			};
+		};
+
+		soc1-thermal {
+			thermal-sensors = <&tmu1>;
+			polling-delay = <1000>;
+			polling-delay-passive = <500>;
+
+			trips {
+				soc_hot: soc-hot {
+					temperature = <75000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&soc_hot>;
+					cooling-device = <&cpu0 8 10>;
 				};
 			};
 		};
