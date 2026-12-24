@@ -2,6 +2,7 @@
 /* S5P6818 TMU. Use the vendor BSP's 25 C trim and poll without IRQs. */
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
@@ -131,8 +132,10 @@ static int nx_tmu_probe(struct platform_device *pdev)
 		FIELD_PREP(TMU_FILTER, 4) | TMU_ENABLE;
 	writel(ctrl, t->base + TMU_CONTROL);
 
-	ret = readl_poll_timeout(t->base + TMU_CURRENT, v,
-				 (v & 0xff) && (v & 0xff) != 0xff, 5000, 500000);
+	/* TMU_CURRENT can retain a nonzero reset value until conversion. */
+	msleep(50);
+	ret = readb_poll_timeout(t->base + TMU_CURRENT, v, v && v != 0xff,
+				 5000, 500000);
 	if (ret)
 		return dev_err_probe(dev, ret, "no sample (%#x, status=%#x)\n", v,
 				     readl(t->base + TMU_STATUS));
