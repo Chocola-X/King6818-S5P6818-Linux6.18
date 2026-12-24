@@ -19,6 +19,7 @@
 #define PULL_EN		0x60
 #define PULL_OVERRIDE	0x64
 
+#define A(n)	(n)
 #define B(n)	(32 + (n))
 #define C(n)	(64 + (n))
 #define D(n)	(96 + (n))
@@ -46,6 +47,7 @@ static const unsigned int rgmii[] = {
 	E(7), E(8), E(9), E(10), E(11), E(14), E(15), E(16),
 	E(17), E(18), E(19), E(20), E(21), E(24),
 };
+static const unsigned int sdmmc0[] = { A(29), A(31), B(1), B(3), B(5), B(7) };
 static const unsigned int sdmmc2[] = { C(18), C(19), C(20), C(21), C(22), C(23) };
 static const unsigned int i2s0[] = { D(9), D(10), D(11), D(12), D(13) };
 static const unsigned int i2c1[] = { D(4), D(5) };
@@ -55,6 +57,7 @@ static const unsigned int i2c0[] = { D(2), D(3) };
 #define NX_GROUP(n, a) { #n, n, ARRAY_SIZE(n), a }
 static const struct nx_group groups[] = {
 	NX_GROUP(rgmii, 1),
+	NX_GROUP(sdmmc0, 1),
 	NX_GROUP(sdmmc2, 2),
 	NX_GROUP(i2s0, 1),
 	NX_GROUP(i2c0, 1),

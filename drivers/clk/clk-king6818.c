@@ -30,7 +30,7 @@ static int release_reset(struct platform_device *pdev)
 	return 0;
 }
 
-static int sdhc2_start(void __iomem *clk, struct platform_device *pdev)
+static int sdhc_start(void __iomem *clk, struct platform_device *pdev)
 {
 	writel(3 << 5, clk + 4); /* PLL0 / 4 */
 	writel(0xe, clk);
@@ -117,7 +117,7 @@ static int king_probe(struct platform_device *pdev)
 		return PTR_ERR(clk);
 	switch (rate) {
 	case 200000000:
-		ret = sdhc2_start(clk, pdev);
+		ret = sdhc_start(clk, pdev);
 		break;
 	case 400000000:
 		ret = vr_start(clk, pdev);
@@ -135,6 +135,7 @@ static int king_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id king_clocks[] = {
+	{ .compatible = "nexell,s5p6818-sdhc0-clock", .data = (void *)200000000 },
 	{ .compatible = "king,king6818-sdhc2-clock", .data = (void *)200000000 },
 	{ .compatible = "king,king6818-usb-clock", .data = (void *)12121212 },
 	{ .compatible = "king,king6818-vr-clock", .data = (void *)400000000 },
