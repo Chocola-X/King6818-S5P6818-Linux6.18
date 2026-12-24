@@ -2687,11 +2687,24 @@ irqreturn_t coda_irq_handler(int irq, void *data)
 	struct coda_dev *dev = data;
 	struct coda_ctx *ctx;
 
-	/* read status register to attend the IRQ */
-	coda_read(dev, CODA_REG_BIT_INT_STATUS);
-	coda_write(dev, 0, CODA_REG_BIT_INT_REASON);
-	coda_write(dev, CODA_REG_BIT_INT_CLEAR_SET,
-		      CODA_REG_BIT_INT_CLEAR);
+	if (dev->devtype->is_s5p6818) {
+		u32 reason;
+
+		/*
+		 * Blackbird latches the cause until the host acknowledges it.
+		 * Follow Nexell's order and use PIC_RUN as the completion
+		 * event instead of discarding an IRQ on a single BUSY read.
+		 */
+		coda_write(dev, CODA_REG_BIT_INT_CLEAR_SET, CODA_REG_BIT_INT_CLEAR);
+		reason = coda_read(dev, CODA_REG_BIT_INT_REASON);
+		coda_write(dev, 0, CODA_REG_BIT_INT_REASON);
+		if (!(reason & CODA_INT_PIC_RUN))
+			return IRQ_HANDLED;
+	} else {
+		coda_read(dev, CODA_REG_BIT_INT_STATUS);
+		coda_write(dev, 0, CODA_REG_BIT_INT_REASON);
+		coda_write(dev, CODA_REG_BIT_INT_CLEAR_SET, CODA_REG_BIT_INT_CLEAR);
+	}
 
 	ctx = v4l2_m2m_get_curr_priv(dev->m2m_dev);
 	if (ctx == NULL) {
@@ -2706,7 +2719,7 @@ irqreturn_t coda_irq_handler(int irq, void *data)
 		coda_dbg(1, ctx, "task has been aborted\n");
 	}
 
-	if (coda_isbusy(ctx->dev)) {
+	if (!dev->devtype->is_s5p6818 && coda_isbusy(ctx->dev)) {
 		coda_dbg(1, ctx, "coda is still busy!!!!\n");
 		return IRQ_NONE;
 	}
