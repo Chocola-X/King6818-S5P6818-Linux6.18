@@ -6,6 +6,7 @@
  * Scan out contiguous GEM buffers and return to firmware memory on disable.
  */
 #include <linux/aperture.h>
+#include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/dma-mapping.h>
 #include <linux/hdmi.h>
@@ -14,6 +15,8 @@
 #include <linux/module.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
+
+#include <sound/hdmi-codec.h>
 
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic_helper.h>
@@ -77,6 +80,34 @@
 #define HDMI_VSYNC_END		0x10130
 #define HDMI_VSYNC_START	0x10138
 
+#define HDMI_ASP		BIT(2)
+#define HDMI_ACR_CON		0x10400
+#define HDMI_ACR_MEASURED	BIT(2)
+#define HDMI_ACR_N		0x10430
+#define HDMI_AUI_CON		0x10800
+#define HDMI_AUI_HEADER		0x10810
+
+#define AUDIO_CLK_SOURCE	0x04
+#define AUDIO_CLK_DIV		GENMASK(12, 5)
+#define SPDIF_CLK		0x00
+#define SPDIF_OP		0x04
+#define SPDIF_CHECK		BIT(0)
+#define SPDIF_RUN		BIT(1)
+#define SPDIF_CFG1		0x10
+#define SPDIF_CFG_PCM		(BIT(6) | GENMASK(4, 0))
+#define SPDIF_CFG2		0x14
+#define SPDIF_USER1		0x20
+#define SPDIF_WORD_24		0x0b
+#define SPDIF_USER2		0x24
+#define SPDIF_USER3		0x28
+#define SPDIF_USER4		0x2c
+#define MUX_CLK			0x00
+#define MUX_CTRL		0x20
+#define MUX_ENABLE		BIT(0)
+#define MUX_INPUT_ENABLE	BIT(4)
+#define MUX_CHANNELS		0x54
+#define MUX_CUV			0x58
+
 #define VIC_720P60		4
 #define VIC_1080P60		16
 
@@ -94,6 +125,13 @@ struct nx_display {
 	void __iomem *sync;
 	void __iomem *hdmi;
 	void __iomem *phy;
+	void __iomem *mux;
+	void __iomem *spdif;
+	void __iomem *audio_clk;
+	struct mutex link_lock;
+	bool audio_active;
+	bool audio_allowed;
+	u32 saved_clk;
 	u32 firmware_addr;
 	unsigned int width;
 	u32 pixel_clock;
@@ -350,8 +388,10 @@ static void nx_set_avi(struct nx_display *nx, const struct drm_display_mode *mod
 	u8 buf[HDMI_INFOFRAME_SIZE(AVI)];
 	int len, i;
 
+	nx->audio_allowed = !connector->edid_blob_ptr || connector->display_info.has_audio;
 	writel(0, nx->hdmi + HDMI_AVI_CON);
 	if (!connector->display_info.is_hdmi && connector->edid_blob_ptr) {
+		nx->audio_allowed = false;
 		writel(HDMI_MODE_DVI, nx->hdmi + HDMI_MODE_SEL);
 		return;
 	}
@@ -369,11 +409,147 @@ static void nx_set_avi(struct nx_display *nx, const struct drm_display_mode *mod
 	writel(HDMI_EVERY_VSYNC, nx->hdmi + HDMI_AVI_CON);
 }
 
+/* The HDMI receiver samples the biphase stream using display CLKGEN0. */
+static void nx_audio_enable(struct nx_display *nx, bool on)
+{
+	u32 ctrl = readl(nx->hdmi + HDMI_CTRL);
+
+	if (!nx->spdif)
+		return;
+
+	if (on && nx->audio_active && nx->audio_allowed) {
+		writel(HDMI_EVERY_VSYNC, nx->hdmi + HDMI_AUI_CON);
+		writel(HDMI_ACR_MEASURED, nx->hdmi + HDMI_ACR_CON);
+		writel(ctrl | HDMI_ASP, nx->hdmi + HDMI_CTRL);
+	} else {
+		writel(ctrl & ~HDMI_ASP, nx->hdmi + HDMI_CTRL);
+		writel(0, nx->hdmi + HDMI_AUI_CON);
+		writel(0, nx->hdmi + HDMI_ACR_CON);
+	}
+}
+
+static int nx_audio_prepare(struct device *dev, void *data,
+			    struct hdmi_codec_daifmt *fmt, struct hdmi_codec_params *params)
+{
+	struct nx_display *nx = data;
+	u8 buf[HDMI_INFOFRAME_SIZE(AUDIO)];
+	int len, i;
+
+	if (fmt->fmt != HDMI_SPDIF || params->sample_rate != 48000 ||
+	    params->sample_width != 16 || params->channels != 2)
+		return -EINVAL;
+
+	len = hdmi_audio_infoframe_pack(&params->cea, buf, sizeof(buf));
+	if (len < 0)
+		return len;
+
+	mutex_lock(&nx->link_lock);
+	if (!nx->audio_allowed || !(readl(nx->hdmi + HDMI_HPD) & BIT(0))) {
+		mutex_unlock(&nx->link_lock);
+		return -ENODEV;
+	}
+
+	nx_audio_enable(nx, false);
+	if (!nx->audio_active)
+		nx->saved_clk = readl(nx->audio_clk + AUDIO_CLK_SOURCE);
+	/* PLL0 / 8 = 100 MHz. Keep the shared MIPI clock gate enabled. */
+	writel(FIELD_PREP(AUDIO_CLK_DIV, 7), nx->audio_clk + AUDIO_CLK_SOURCE);
+	writel(0, nx->spdif + SPDIF_OP);
+	writel(0, nx->spdif + SPDIF_CLK);
+	writel(1, nx->mux + MUX_CLK);
+	/* Two-sample filter, manual PCM framing, UVCP, 32-bit alignment. */
+	writel(SPDIF_CFG_PCM, nx->spdif + SPDIF_CFG1);
+	/* 25 MHz recovery clock, just over 8 samples per IEC 60958 bit. */
+	writel(3, nx->spdif + SPDIF_CFG2);
+	writel(SPDIF_WORD_24, nx->spdif + SPDIF_USER1);
+	writel(0, nx->spdif + SPDIF_USER2);
+	writel(0, nx->spdif + SPDIF_USER3);
+	writel(0, nx->spdif + SPDIF_USER4);
+	writel(MUX_ENABLE | MUX_INPUT_ENABLE, nx->mux + MUX_CTRL);
+	writel(0xff, nx->mux + MUX_CHANNELS);
+	writel(3, nx->mux + MUX_CUV);
+	writel(1, nx->spdif + SPDIF_CLK);
+	writel(SPDIF_CHECK, nx->spdif + SPDIF_OP);
+	writel(SPDIF_CHECK | SPDIF_RUN, nx->spdif + SPDIF_OP);
+
+	/* HDMI 48 kHz clock regeneration, N = 6144 and automatic CTS. */
+	nx_hdmi_pair(nx, HDMI_ACR_N, 6144);
+	writel(0, nx->hdmi + HDMI_ACR_N + 8);
+	for (i = 0; i < len; i++)
+		writel(buf[i], nx->hdmi + HDMI_AUI_HEADER + 4 * i);
+
+	nx->audio_active = true;
+	nx_audio_enable(nx, readl(nx->hdmi + HDMI_CTRL) & HDMI_ENABLE);
+	mutex_unlock(&nx->link_lock);
+	return 0;
+}
+
+static void nx_audio_shutdown(struct device *dev, void *data)
+{
+	struct nx_display *nx = data;
+
+	mutex_lock(&nx->link_lock);
+	if (nx->audio_active) {
+		nx_audio_enable(nx, false);
+		writel(0, nx->spdif + SPDIF_OP);
+		writel(0, nx->spdif + SPDIF_CLK);
+		writel(0, nx->mux + MUX_CTRL);
+		writel(0, nx->mux + MUX_CLK);
+		writel(nx->saved_clk, nx->audio_clk + AUDIO_CLK_SOURCE);
+		nx->audio_active = false;
+	}
+	mutex_unlock(&nx->link_lock);
+}
+
+static const struct hdmi_codec_ops nx_audio_ops = {
+	.prepare = nx_audio_prepare,
+	.audio_shutdown = nx_audio_shutdown,
+};
+
+static void nx_unregister_codec(void *data)
+{
+	platform_device_unregister(data);
+}
+
+static int nx_register_codec(struct platform_device *pdev, struct nx_display *nx)
+{
+	struct hdmi_codec_pdata codec = {
+		.ops = &nx_audio_ops,
+		.spdif = 1,
+		.no_spdif_capture = 1,
+		.data = nx,
+	};
+	struct device *dev = &pdev->dev;
+	struct platform_device *child;
+
+	if (!IS_ENABLED(CONFIG_SND_SOC_HDMI_CODEC) ||
+	    !device_property_present(dev, "#sound-dai-cells"))
+		return 0;
+
+	nx->mux = devm_platform_ioremap_resource_byname(pdev, "audio-mux");
+	if (IS_ERR(nx->mux))
+		return PTR_ERR(nx->mux);
+	nx->audio_clk = devm_platform_ioremap_resource_byname(pdev, "audio-clk");
+	if (IS_ERR(nx->audio_clk))
+		return PTR_ERR(nx->audio_clk);
+	nx->spdif = devm_platform_ioremap_resource_byname(pdev, "spdif-in");
+	if (IS_ERR(nx->spdif))
+		return PTR_ERR(nx->spdif);
+
+	child = platform_device_register_data(dev, HDMI_CODEC_DRV_NAME,
+					      PLATFORM_DEVID_AUTO, &codec, sizeof(codec));
+	if (IS_ERR(child))
+		return PTR_ERR(child);
+
+	return devm_add_action_or_reset(dev, nx_unregister_codec, child);
+}
+
 static void nx_link_enable(struct nx_display *nx, bool enable)
 {
 	u32 ctrl = readl(nx->hdmi + HDMI_CTRL);
 
 	writel(enable ? ctrl | HDMI_ENABLE : ctrl & ~HDMI_ENABLE, nx->hdmi + HDMI_CTRL);
+	nx_audio_enable(nx, enable);
 }
 
 /* RGB1 applies address and stride together at the next vertical blank. */
@@ -409,6 +585,7 @@ static void nx_enable(struct drm_simple_display_pipe *pipe,
 	if (!drm_dev_enter(&nx->drm, &idx))
 		return;
 
+	mutex_lock(&nx->link_lock);
 	if (nx->vic != drm_match_cea_mode(m) ||
 	    !(readl(nx->hdmi + HDMI_PHY_STATUS) & BIT(0))) {
 		nx_link_enable(nx, false);
@@ -423,32 +600,34 @@ static void nx_enable(struct drm_simple_display_pipe *pipe,
 			drm_err(&nx->drm, "PHY timeout, restoring previous clock\n");
 			if (nx_set_phy(nx, nx->pixel_clock)) {
 				drm_err(&nx->drm, "PHY recovery failed\n");
-				drm_dev_exit(idx);
-				return;
+				goto out;
 			}
 		}
 		ctrl = readl(nx->dpc + DPC_CTRL) & ~DPC_IRQ_PENDING;
 		writel(ctrl | DPC_ENABLE, nx->dpc + DPC_CTRL);
 	}
 	/* A recovered old timing must not fetch a smaller new framebuffer. */
-	if (nx->vic != drm_match_cea_mode(m)) {
-		drm_dev_exit(idx);
-		return;
-	}
+	if (nx->vic != drm_match_cea_mode(m))
+		goto out;
 	nx_set_avi(nx, m);
 	nx_scanout(nx, plane_state);
 	nx_link_enable(nx, true);
+out:
+	mutex_unlock(&nx->link_lock);
 	drm_dev_exit(idx);
 }
 
 static void nx_disable(struct drm_simple_display_pipe *pipe)
 {
+	struct nx_display *nx = to_nx(pipe->crtc.dev);
 	int idx;
 
 	if (!drm_dev_enter(pipe->crtc.dev, &idx))
 		return;
-	nx_link_enable(to_nx(pipe->crtc.dev), false);
-	nx_scanout(to_nx(pipe->crtc.dev), NULL);
+	mutex_lock(&nx->link_lock);
+	nx_link_enable(nx, false);
+	nx_scanout(nx, NULL);
+	mutex_unlock(&nx->link_lock);
 	drm_dev_exit(idx);
 }
 
@@ -641,6 +820,11 @@ static int nx_probe(struct platform_device *pdev)
 						  nx_driver.name);
 	if (ret)
 		return ret;
+
+	mutex_init(&nx->link_lock);
+	ret = nx_register_codec(pdev, nx);
+	if (ret)
+		return dev_err_probe(dev, ret, "HDMI audio codec\n");
 
 	drm_kms_helper_poll_init(drm);
 	ret = drm_dev_register(drm, 0);
