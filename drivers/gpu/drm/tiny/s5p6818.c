@@ -74,6 +74,11 @@
 #define VIC_720P60		4
 #define VIC_1080P60		16
 
+static bool full_refresh;
+module_param(full_refresh, bool, 0644);
+MODULE_PARM_DESC(full_refresh,
+		 "Copy the entire visible source on each plane update for diagnostics");
+
 static bool fallback_1080p;
 module_param(fallback_1080p, bool, 0444);
 MODULE_PARM_DESC(fallback_1080p,
@@ -381,7 +386,13 @@ static void nx_update(struct drm_simple_display_pipe *pipe, struct drm_plane_sta
 	unsigned int pitch;
 	int idx;
 
-	if (!fb || !drm_atomic_helper_damage_merged(old, state, &clip))
+	if (!fb)
+		return;
+
+	/* fbdev can use a 1080p backing store even when scanning out 720p. */
+	if (READ_ONCE(full_refresh))
+		drm_rect_fp_to_int(&clip, &state->src);
+	else if (!drm_atomic_helper_damage_merged(old, state, &clip))
 		return;
 
 	if (!drm_dev_enter(&nx->drm, &idx))
