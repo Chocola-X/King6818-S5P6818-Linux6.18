@@ -247,6 +247,17 @@ static int king_probe(struct platform_device *pdev)
 	if (IS_ERR(cpu_supply))
 		return dev_err_probe(&pdev->dev, PTR_ERR(cpu_supply),
 				     "CPU supply unavailable\n");
+	/*
+	 * RESET can leave DCDC2 at the sample's boost voltage while firmware
+	 * has already restored both clusters to the verified 800 MHz state.
+	 */
+	if (regulator_is_enabled(cpu_supply) > 0 &&
+	    regulator_get_voltage(cpu_supply) == 1220000 &&
+	    regulator_get_voltage(cpu_supply) == 1220000) {
+		ret = rail(1200000);
+		if (ret)
+			return dev_err_probe(&pdev->dev, ret, "cannot restore DCDC2\n");
+	}
 	if (regulator_is_enabled(cpu_supply) <= 0 ||
 	    regulator_get_voltage(cpu_supply) != 1200000 ||
 	    regulator_get_voltage(cpu_supply) != 1200000)
