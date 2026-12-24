@@ -126,11 +126,17 @@ int coda_hw_reset(struct coda_ctx *ctx)
 		timeout = jiffies + msecs_to_jiffies(100);
 		coda_write(dev, 0x11, CODA9_GDI_BUS_CTRL);
 		while (coda_read(dev, CODA9_GDI_BUS_STATUS) != 0x77) {
-			if (time_after(jiffies, timeout))
+			if (time_after(jiffies, timeout)) {
+				coda_write(dev, 0, CODA9_GDI_BUS_CTRL);
 				return -ETIME;
+			}
 			cpu_relax();
 		}
 	}
+
+	/* JPEG uses the VCE directly. Leave the running BIT processor alone. */
+	if (dev->devtype->is_s5p6818 && !ctx->use_bit)
+		return coda_s5p6818_reset_vce(dev);
 
 	if (dev->devtype->is_s5p6818)
 		ret = coda_s5p6818_soft_reset(dev);
@@ -494,7 +500,8 @@ static int coda_alloc_framebuffers(struct coda_ctx *ctx,
 	int ret;
 	int i;
 
-	if (ctx->codec->src_fourcc == V4L2_PIX_FMT_H264 ||
+	if (dev->devtype->is_s5p6818 ||
+	    ctx->codec->src_fourcc == V4L2_PIX_FMT_H264 ||
 	    ctx->codec->dst_fourcc == V4L2_PIX_FMT_H264 ||
 	    ctx->codec->src_fourcc == V4L2_PIX_FMT_MPEG4 ||
 	    ctx->codec->dst_fourcc == V4L2_PIX_FMT_MPEG4)

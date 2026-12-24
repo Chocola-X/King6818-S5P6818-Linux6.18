@@ -42,6 +42,11 @@ static int nx_sw_reset(struct coda_dev *dev, u32 mask)
 	return ret;
 }
 
+int coda_s5p6818_reset_vce(struct coda_dev *dev)
+{
+	return nx_sw_reset(dev, GENMASK(6, 5));
+}
+
 int coda_s5p6818_soft_reset(struct coda_dev *dev)
 {
 	int ret = nx_sw_reset(dev, NX_BPU_VCE);

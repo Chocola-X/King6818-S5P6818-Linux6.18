@@ -325,6 +325,7 @@ int coda_decoder_queue_init(void *priv, struct vb2_queue *src_vq,
 
 int coda_s5p6818_copy(struct coda_ctx *ctx, struct vb2_v4l2_buffer *dst);
 int coda_s5p6818_probe(struct coda_dev *dev);
+int coda_s5p6818_reset_vce(struct coda_dev *dev);
 int coda_s5p6818_soft_reset(struct coda_dev *dev);
 int coda_s5p6818_reset(struct coda_dev *dev);
 int coda_hw_reset(struct coda_ctx *ctx);

@@ -157,10 +157,6 @@ static const struct coda_codec coda7_codecs[] = {
 	CODA_CODEC(CODA7_MODE_DECODE_MJPG, V4L2_PIX_FMT_JPEG,   V4L2_PIX_FMT_YUV420, 8192, 8192),
 };
 
-static const struct coda_codec coda_nexell_codecs[] = {
-	CODA_CODEC(CODA9_MODE_DECODE_H264, V4L2_PIX_FMT_H264, V4L2_PIX_FMT_YUV420, 1920, 1088),
-};
-
 static const struct coda_codec coda9_codecs[] = {
 	CODA_CODEC(CODA9_MODE_ENCODE_H264, V4L2_PIX_FMT_YUV420, V4L2_PIX_FMT_H264,   1920, 1088),
 	CODA_CODEC(CODA9_MODE_ENCODE_MP4,  V4L2_PIX_FMT_YUV420, V4L2_PIX_FMT_MPEG4,  1920, 1088),
@@ -214,12 +210,8 @@ static const struct coda_video_device coda_nexell_decoder = {
 	.name = "coda-video-decoder",
 	.type = CODA_INST_DECODER,
 	.ops = &coda_bit_decode_ops,
-	.src_formats = { V4L2_PIX_FMT_H264 },
+	.src_formats = { V4L2_PIX_FMT_H264, V4L2_PIX_FMT_MPEG2, V4L2_PIX_FMT_MPEG4 },
 	.dst_formats = { V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_YUV420 },
-};
-
-static const struct coda_video_device *coda_nexell_devices[] = {
-	&coda_nexell_decoder,
 };
 
 static const struct coda_video_device coda_bit_decoder = {
@@ -305,6 +297,13 @@ static const struct coda_video_device *coda7_video_devices[] = {
 	&coda_bit_jpeg_decoder,
 	&coda_bit_encoder,
 	&coda_bit_decoder,
+};
+
+static const struct coda_video_device *coda_nexell_devices[] = {
+	&coda_nexell_decoder,
+	&coda_bit_encoder,
+	&coda9_jpeg_encoder,
+	&coda9_jpeg_decoder,
 };
 
 static const struct coda_video_device *coda9_video_devices[] = {
@@ -2062,6 +2061,10 @@ static int coda_start_streaming(struct vb2_queue *q, unsigned int count)
 			q_data_dst->rect.top = 0;
 			q_data_dst->rect.width = q_data_src->width;
 			q_data_dst->rect.height = q_data_src->height;
+
+			/* Direct JPEG has no BIT sequence initialization event. */
+			if (!ctx->use_bit && !ctx->streamon_cap)
+				coda_queue_source_change_event(ctx);
 		}
 		ctx->streamon_out = 1;
 	} else {
@@ -3109,8 +3112,8 @@ static const struct coda_devtype coda_devdata[] = {
 		.reset        = coda_s5p6818_reset,
 		.firmware     = { "nexell/s5p6818-coda960.bin" },
 		.product      = CODA_960,
-		.codecs       = coda_nexell_codecs,
-		.num_codecs   = ARRAY_SIZE(coda_nexell_codecs),
+		.codecs       = coda9_codecs,
+		.num_codecs   = ARRAY_SIZE(coda9_codecs),
 		.vdevs        = coda_nexell_devices,
 		.num_vdevs    = ARRAY_SIZE(coda_nexell_devices),
 		.workbuf_size = 80 * 1024,
