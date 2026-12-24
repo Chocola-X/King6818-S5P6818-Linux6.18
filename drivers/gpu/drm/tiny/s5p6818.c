@@ -52,6 +52,8 @@
 #define DPC_EVEN_VTOTAL		0x120
 #define DPC_VSSOFFSET		0x138
 #define DPC_EVEN_VSSOFFSET	0x140
+#define DPC_DATAFLUSH		0x1d4
+#define DPC_REGFLUSH		BIT(4)
 
 #define HDMI_HPD		0x0c
 #define HDMI_PHY_STATUS		0x20
@@ -83,6 +85,7 @@ struct nx_display {
 	void __iomem *phy;
 	void __iomem *scanout;
 	unsigned int width;
+	bool can_switch;
 };
 
 static inline struct nx_display *to_nx(struct drm_device *drm)
@@ -90,9 +93,12 @@ static inline struct nx_display *to_nx(struct drm_device *drm)
 	return container_of(drm, struct nx_display, drm);
 }
 
-static bool nx_supported(const struct drm_display_mode *m)
+static bool nx_supported(struct nx_display *nx, const struct drm_display_mode *m)
 {
 	u8 vic = drm_match_cea_mode(m);
+
+	if (!nx->can_switch && m->hdisplay != nx->width)
+		return false;
 
 	return (vic == VIC_720P60 && m->clock == 74250) ||
 	       (vic == VIC_1080P60 && m->clock == 148500);
@@ -101,7 +107,7 @@ static bool nx_supported(const struct drm_display_mode *m)
 static enum drm_mode_status nx_mode_valid(struct drm_simple_display_pipe *pipe,
 					  const struct drm_display_mode *mode)
 {
-	return nx_supported(mode) ? MODE_OK : MODE_BAD;
+	return nx_supported(to_nx(pipe->crtc.dev), mode) ? MODE_OK : MODE_BAD;
 }
 
 static enum drm_connector_status nx_detect(struct drm_connector *connector, bool force)
@@ -121,6 +127,7 @@ static enum drm_connector_status nx_detect(struct drm_connector *connector, bool
 
 static int nx_get_modes(struct drm_connector *connector)
 {
+	struct nx_display *nx = to_nx(connector->dev);
 	struct drm_display_mode *mode;
 	const struct drm_edid *edid;
 	int count, idx;
@@ -134,12 +141,13 @@ static int nx_get_modes(struct drm_connector *connector)
 	drm_edid_free(edid);
 	count = drm_edid_connector_add_modes(connector);
 	list_for_each_entry(mode, &connector->probed_modes, head) {
-		if (nx_supported(mode))
+		if (nx_supported(nx, mode))
 			return count;
 	}
 
 	/* No usable EDID timings. Retain the firmware's safe mode. */
-	mode = drm_display_mode_from_cea_vic(connector->dev, VIC_720P60);
+	mode = drm_display_mode_from_cea_vic(connector->dev,
+			!nx->can_switch && nx->width == 1920 ? VIC_1080P60 : VIC_720P60);
 	if (!mode)
 		return count;
 
@@ -279,6 +287,9 @@ static void nx_enable(struct drm_simple_display_pipe *pipe,
 		writel(ctrl & ~DPC_ENABLE, nx->dpc + DPC_CTRL);
 		if (!nx_set_phy(nx, m->hdisplay)) {
 			nx_set_timings(nx, m);
+			/* DPC0 reads back shadow values until explicitly latched. */
+			if (nx->can_switch)
+				writel(DPC_REGFLUSH, nx->dpc + DPC_DATAFLUSH);
 		} else {
 			drm_err(&nx->drm, "PHY timeout, restoring previous clock\n");
 			if (nx_set_phy(nx, nx->width)) {
@@ -425,7 +436,7 @@ static int nx_probe(struct platform_device *pdev)
 	struct i2c_adapter *ddc;
 	struct clk_bulk_data *clks;
 	struct drm_device *drm;
-	struct resource res;
+	struct resource res, *dpc;
 	int ret;
 
 	nx = devm_drm_dev_alloc(dev, &nx_driver, struct nx_display, drm);
@@ -453,9 +464,12 @@ static int nx_probe(struct platform_device *pdev)
 	nx->mlc = devm_platform_ioremap_resource_byname(pdev, "mlc");
 	if (IS_ERR(nx->mlc))
 		return PTR_ERR(nx->mlc);
-	nx->dpc = devm_platform_ioremap_resource_byname(pdev, "dpc");
+	dpc = platform_get_resource_byname(pdev, IORESOURCE_MEM, "dpc");
+	nx->dpc = devm_ioremap_resource(dev, dpc);
 	if (IS_ERR(nx->dpc))
 		return PTR_ERR(nx->dpc);
+	/* Older device trees end before the primary DPC flush register. */
+	nx->can_switch = resource_size(dpc) >= DPC_DATAFLUSH + sizeof(u32);
 	nx->sync = devm_platform_ioremap_resource_byname(pdev, "sync");
 	if (IS_ERR(nx->sync))
 		return PTR_ERR(nx->sync);
