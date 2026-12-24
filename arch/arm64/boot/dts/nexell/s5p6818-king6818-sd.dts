@@ -180,6 +180,23 @@
 				#io-channel-cells = <1>;
 			};
 
+			battery-power {
+				compatible = "x-powers,axp221-battery-power-supply";
+				status = "disabled";
+			};
+
+			gpio {
+				compatible = "x-powers,axp221-gpio";
+				gpio-controller;
+				#gpio-cells = <2>;
+				status = "disabled";
+			};
+
+			usb-power {
+				compatible = "x-powers,axp221-usb-power-supply";
+				status = "disabled";
+			};
+
 			regulators {
 				/* Preserve the measured firmware configuration. */
 				x-powers,dcdc-freq = <3000>;
