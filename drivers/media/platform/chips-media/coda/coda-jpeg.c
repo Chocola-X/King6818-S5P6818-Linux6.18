@@ -5,6 +5,7 @@
  * Copyright (C) 2014 Philipp Zabel, Pengutronix
  */
 
+#include <linux/iopoll.h>
 #include <linux/unaligned.h>
 #include <linux/irqreturn.h>
 #include <linux/kernel.h>
@@ -337,6 +338,16 @@ int coda_jpeg_decode_header(struct coda_ctx *ctx, struct vb2_buffer *vb)
 		       quantization_tables[i].start, 64);
 	}
 
+	/* The three components may select different quantization tables. */
+	for (i = 0; i < header.frame.num_components; i++) {
+		u8 id = header.frame.component[i].quantization_table_selector;
+
+		if (id >= ARRAY_SIZE(ctx->params.jpeg_qmat_tab) ||
+		    !ctx->params.jpeg_qmat_tab[id])
+			return -EINVAL;
+		ctx->params.jpeg_qmat_index[i] = id;
+	}
+
 	/* install Huffman tables */
 	for (i = 0; i < 4; i++) {
 		if (!huffman_tables[i].start) {
@@ -479,7 +490,7 @@ static void coda9_jpeg_qmat_setup(struct coda_ctx *ctx)
 	coda9_jpeg_write_qmat_tab(dev, qmat_tab[qmat_index[2]], 0x80);
 }
 
-static void coda9_jpeg_dec_bbc_gbu_setup(struct coda_ctx *ctx,
+static int coda9_jpeg_dec_bbc_gbu_setup(struct coda_ctx *ctx,
 					 struct vb2_buffer *buf, u32 ecs_offset)
 {
 	struct coda_dev *dev = ctx->dev;
@@ -515,9 +526,10 @@ static void coda9_jpeg_dec_bbc_gbu_setup(struct coda_ctx *ctx,
 	coda_write(dev, (bbc_cur_pos & 1) << 6, CODA9_REG_JPEG_BBC_INT_ADDR);
 	coda_write(dev, 64, CODA9_REG_JPEG_BBC_DATA_CNT);
 	coda_write(dev, 0, CODA9_REG_JPEG_BBC_COMMAND);
-	do {
-		ret = coda_read(dev, CODA9_REG_JPEG_BBC_BUSY);
-	} while (ret == 1);
+	ret = readl_poll_timeout(dev->regs_base + CODA9_REG_JPEG_BBC_BUSY,
+				 val, val != 1, 1, 100000);
+	if (ret)
+		return ret;
 
 	bbc_cur_pos++;
 	coda_write(dev, bbc_cur_pos, CODA9_REG_JPEG_BBC_CUR_POS);
@@ -526,9 +538,10 @@ static void coda9_jpeg_dec_bbc_gbu_setup(struct coda_ctx *ctx,
 	coda_write(dev, (bbc_cur_pos & 1) << 6, CODA9_REG_JPEG_BBC_INT_ADDR);
 	coda_write(dev, 64, CODA9_REG_JPEG_BBC_DATA_CNT);
 	coda_write(dev, 0, CODA9_REG_JPEG_BBC_COMMAND);
-	do {
-		ret = coda_read(dev, CODA9_REG_JPEG_BBC_BUSY);
-	} while (ret == 1);
+	ret = readl_poll_timeout(dev->regs_base + CODA9_REG_JPEG_BBC_BUSY,
+				 val, val != 1, 1, 100000);
+	if (ret)
+		return ret;
 
 	bbc_cur_pos++;
 	coda_write(dev, bbc_cur_pos, CODA9_REG_JPEG_BBC_CUR_POS);
@@ -548,6 +561,8 @@ static void coda9_jpeg_dec_bbc_gbu_setup(struct coda_ctx *ctx,
 	coda_write(dev, 4, CODA9_REG_JPEG_GBU_CTRL);
 	coda_write(dev, bit_ptr, CODA9_REG_JPEG_GBU_FF_RPTR);
 	coda_write(dev, 3, CODA9_REG_JPEG_GBU_CTRL);
+
+	return 0;
 }
 
 static const int bus_req_num[] = {
@@ -1285,10 +1300,6 @@ static void coda9_jpeg_release(struct coda_ctx *ctx)
 {
 	int i;
 
-	if (ctx->params.jpeg_qmat_tab[0] == luma_q)
-		ctx->params.jpeg_qmat_tab[0] = NULL;
-	if (ctx->params.jpeg_qmat_tab[1] == chroma_q)
-		ctx->params.jpeg_qmat_tab[1] = NULL;
 	for (i = 0; i < 3; i++)
 		kfree(ctx->params.jpeg_qmat_tab[i]);
 	kfree(ctx->params.jpeg_huff_data);
@@ -1310,16 +1321,15 @@ const struct coda_context_ops coda9_jpeg_encode_ops = {
 
 static int coda9_jpeg_start_decoding(struct coda_ctx *ctx)
 {
-	ctx->params.jpeg_qmat_index[0] = 0;
-	ctx->params.jpeg_qmat_index[1] = 1;
-	ctx->params.jpeg_qmat_index[2] = 1;
-	ctx->params.jpeg_qmat_tab[0] = luma_q;
-	ctx->params.jpeg_qmat_tab[1] = chroma_q;
-	/* nothing more to do here */
+	u8 **tables = ctx->params.jpeg_qmat_tab;
 
-	/* TODO: we could already scan the first header to get the chroma
-	 * format.
-	 */
+	/* Header parsing can already have installed per-stream tables. */
+	if (!tables[0])
+		tables[0] = kmemdup(luma_q, sizeof(luma_q), GFP_KERNEL);
+	if (!tables[1])
+		tables[1] = kmemdup(chroma_q, sizeof(chroma_q), GFP_KERNEL);
+	if (!tables[0] || !tables[1])
+		return -ENOMEM;
 
 	return 0;
 }
@@ -1354,13 +1364,11 @@ static int coda9_jpeg_prepare_decode(struct coda_ctx *ctx)
 		return chroma_format;
 
 	ret = coda_jpeg_decode_header(ctx, &src_buf->vb2_buf);
-	if (ret < 0) {
-		src_buf = v4l2_m2m_src_buf_remove(ctx->fh.m2m_ctx);
-		dst_buf = v4l2_m2m_dst_buf_remove(ctx->fh.m2m_ctx);
-		v4l2_m2m_buf_done(src_buf, VB2_BUF_STATE_DONE);
-		v4l2_m2m_buf_done(dst_buf, VB2_BUF_STATE_ERROR);
-
-		return ret;
+	if (ret < 0)
+		goto err_buf;
+	if (vb2_plane_size(&dst_buf->vb2_buf, 0) < q_data_dst->sizeimage) {
+		ret = -EINVAL;
+		goto err_buf;
 	}
 
 	/* Round image dimensions to multiple of MCU size */
@@ -1404,8 +1412,10 @@ static int coda9_jpeg_prepare_decode(struct coda_ctx *ctx)
 
 	coda9_jpeg_qmat_setup(ctx);
 
-	coda9_jpeg_dec_bbc_gbu_setup(ctx, &src_buf->vb2_buf,
-				     ctx->jpeg_ecs_offset);
+	ret = coda9_jpeg_dec_bbc_gbu_setup(ctx, &src_buf->vb2_buf,
+					   ctx->jpeg_ecs_offset);
+	if (ret)
+		goto err_buf;
 
 	coda_write(dev, 0, CODA9_REG_JPEG_RST_INDEX);
 	coda_write(dev, 0, CODA9_REG_JPEG_RST_COUNT);
@@ -1417,9 +1427,12 @@ static int coda9_jpeg_prepare_decode(struct coda_ctx *ctx)
 	coda_write(dev, 0, CODA9_REG_JPEG_ROT_INFO);
 
 	coda_write(dev, 1, CODA9_GDI_CONTROL);
-	do {
-		ret = coda_read(dev, CODA9_GDI_STATUS);
-	} while (!ret);
+	ret = readl_poll_timeout(dev->regs_base + CODA9_GDI_STATUS,
+				 val, val, 1, 100000);
+	if (ret) {
+		coda_write(dev, 0, CODA9_GDI_CONTROL);
+		goto err_buf;
+	}
 
 	val = (chroma_format << 17) | (chroma_interleave << 16) |
 	      q_data_dst->bytesperline;
@@ -1441,6 +1454,14 @@ static int coda9_jpeg_prepare_decode(struct coda_ctx *ctx)
 	coda_write(dev, 1, CODA9_REG_JPEG_PIC_START);
 
 	return 0;
+
+err_buf:
+	src_buf = v4l2_m2m_src_buf_remove(ctx->fh.m2m_ctx);
+	dst_buf = v4l2_m2m_dst_buf_remove(ctx->fh.m2m_ctx);
+	v4l2_m2m_buf_done(src_buf, VB2_BUF_STATE_DONE);
+	v4l2_m2m_buf_done(dst_buf, VB2_BUF_STATE_ERROR);
+
+	return ret;
 }
 
 static void coda9_jpeg_finish_decode(struct coda_ctx *ctx)
@@ -1537,7 +1558,6 @@ irqreturn_t coda9_jpeg_irq_handler(int irq, void *data)
 	if (!ctx) {
 		v4l2_err(&dev->v4l2_dev,
 			 "Instance released before the end of transaction\n");
-		mutex_unlock(&dev->coda_mutex);
 		return IRQ_HANDLED;
 	}
 
