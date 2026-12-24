@@ -6,14 +6,10 @@
 	/delete-property/ king,pro6818-usb-power;
 };
 
-/* The standalone U-Boot initializes SDHC2, not the microSD slot. */
+/* Allow insertion after the boot ROM has already selected eMMC. */
 &sd {
-	status = "disabled";
-};
-
-&emmc {
-	/delete-property/ king,read-only;
-	disable-wp;
+	/delete-property/ non-removable;
+	broken-cd;
 };
 
 &{/soc/cpufreq@c0010000} {

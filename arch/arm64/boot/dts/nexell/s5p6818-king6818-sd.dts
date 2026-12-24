@@ -31,9 +31,17 @@
 
 };
 
+&pads {
+	sd_pins: sdmmc0-pins {
+		function = "sdmmc0";
+		groups = "sdmmc0";
+	};
+};
+
 &sd {
-	reg = <0xc0062000 0x1000>, <0xc00c5000 8>;
-	reg-names = "controller", "sdclk";
+	/delete-property/ clock-frequency;
+	clocks = <&sd_clk>, <&sd_clk>;
+	clock-names = "biu", "ciu";
 	/* No write protect switch on the microSD slot (as in the 4.4 DT). */
 	disable-wp;
 };
@@ -99,6 +107,15 @@
 			king,pmic-bus = <&i2c3>;
 		};
 
+		sd_clk: clock-controller@c00c5000 {
+			compatible = "nexell,s5p6818-sdhc0-clock";
+			resets = <&rst 39>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&sd_pins>;
+			reg = <0xc00c5000 0x10>;
+			#clock-cells = <0>;
+		};
+
 		emmc_clk: clock-controller@c00cd000 {
 			compatible = "king,king6818-sdhc2-clock";
 			resets = <&rst 41>;
@@ -121,7 +138,7 @@
 			no-sdio;
 			no-1-8-v;
 			non-removable;
-			king,read-only;
+			disable-wp;
 			nexell,drive_shift = <3>;
 			nexell,sample_shift = <2>;
 		};

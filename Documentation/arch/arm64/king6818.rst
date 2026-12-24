@@ -14,17 +14,16 @@ Build from the kernel source directory with an AArch64 cross toolchain::
     make O=build king6818_defconfig
     make O=build LOCALVERSION= -j8 Image modules nexell/s5p6818-king6818-sd.dtb
 
-For an eMMC root, start with the same defconfig and build the clock driver
-into the kernel before compiling. There is no initramfs to load it from::
+Both hosts use built-in clocks so either root can mount without initramfs.
+For the eMMC variant build the second DTB with the same configuration::
 
-    scripts/config --file build/.config --enable KING6818_CLOCKS
-    make O=build olddefconfig
     make O=build LOCALVERSION= -j8 Image modules nexell/s5p6818-king6818-emmc.dtb
 
 Use the matching modules and board firmware. Both U-Boot variants expect
 Image and king6818.dtb in partition 1. The SD build boots from SDHC0
-(PARTUUID 68181301-02) and marks the eMMC read-only. The eMMC build boots
-from SDHC2 (68181302-02) and disables the uninitialized SD slot.
+(PARTUUID 68181301-02). The eMMC build boots from SDHC2 (68181302-02)
+and polls the removable SDHC0 slot. Both expose writable user areas.
+The eMMC hardware boot partitions retain the MMC core's default protection.
 Firmware initializes DDR, the display, clocks and pins. Its boot arguments
 include maxcpus=1. Board userspace brings up the other CPUs in two stages.
 
@@ -59,7 +58,7 @@ DTBs with private GPIO and reset resources are incompatible.
 * The RTC counts unsigned UTC seconds. HCTOSYS is off until retention
   across power loss is verified. Only the running-system alarm IRQ
   is supported. No CLKPWR wake source is changed.
-* Pinctrl owns banks A-E after early board power setup. RGMII, SDMMC2,
+* Pinctrl owns banks A-E after early board power setup. RGMII, SDMMC0/2,
   I2S0 and I2C0 use fixed pin groups. B8 and E22 reset the USB hub and
   PHY. Main pins A0 through E31 support alt0 through alt3.
   GPIO offsets 0..159 are bank * 32 + pin, followed by ALIVE0..5 at

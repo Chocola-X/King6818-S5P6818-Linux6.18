@@ -2585,8 +2585,7 @@ static struct mmc_blk_data *mmc_blk_alloc_req(struct mmc_card *card,
 	 * Set the read-only status based on the supported commands
 	 * and the write protect switch.
 	 */
-	md->read_only = mmc_blk_readonly(card) ||
-		device_property_read_bool(mmc_dev(card->host), "king,read-only");
+	md->read_only = mmc_blk_readonly(card);
 
 	if (mmc_host_can_cmd23(card->host) && mmc_card_can_cmd23(card))
 		md->flags |= MMC_BLK_CMD23;
