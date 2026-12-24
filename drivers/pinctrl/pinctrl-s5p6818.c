@@ -397,12 +397,25 @@ static int nx_type(struct irq_data *d, unsigned int type)
 	return 0;
 }
 
+static int nx_set_wake(struct irq_data *d, unsigned int on)
+{
+	struct gpio_chip *gc = irq_data_get_irq_chip_data(d);
+	struct nx_pads *p = gpiochip_get_data(gc);
+
+	/* Only ALIVE retains its edge detector during low-power entry. */
+	if (irqd_to_hwirq(d) < 160)
+		return -EINVAL;
+
+	return irq_set_irq_wake(p->parents[5], on);
+}
+
 static const struct irq_chip nx_irq_chip = {
 	.name = "s5p6818-gpio",
 	.irq_ack = nx_ack,
 	.irq_mask = nx_mask,
 	.irq_unmask = nx_unmask,
 	.irq_set_type = nx_type,
+	.irq_set_wake = nx_set_wake,
 	.flags = IRQCHIP_IMMUTABLE | IRQCHIP_SET_TYPE_MASKED,
 	GPIOCHIP_IRQ_RESOURCE_HELPERS,
 };

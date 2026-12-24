@@ -128,9 +128,20 @@
 		pmic: pmic@34 {
 			compatible = "x-powers,axp228", "x-powers,axp221";
 			reg = <0x34>;
+			interrupt-parent = <&pads>;
+			interrupts = <164 IRQ_TYPE_EDGE_FALLING>;
 			interrupt-controller;
 			#interrupt-cells = <1>;
 			#address-cells = <0>;
+
+			ac-power {
+				compatible = "x-powers,axp221-ac-power-supply";
+			};
+
+			adc {
+				compatible = "x-powers,axp221-adc";
+				#io-channel-cells = <1>;
+			};
 
 			regulators {
 				/* Preserve the measured firmware configuration. */
