@@ -10,7 +10,7 @@ maintainers:
   - Neko <neko@localhost.localdomain>
 
 description: |
-  The controller supplies the system and display bus clocks. The existing
+  The controller supplies the PLL and system bus clocks. The existing
   KING6818 CPU frequency driver owns PLL1 and checks the console clock
   before changing frequency. The clock IDs are in
   dt-bindings/clock/nexell,s5p6818-clkpwr.h.
@@ -23,7 +23,7 @@ properties:
 
   reg:
     items:
-      - description: CLKPWR registers through CLKDIVREG8
+      - description: CLKPWR registers through PLLSETREG_SSCG3
       - description: UART clock generator
 
   clocks:
@@ -32,9 +32,8 @@ properties:
   "#clock-cells":
     const: 1
 
-  king,pmic-bus:
-    $ref: /schemas/types.yaml#/definitions/phandle
-    description: I2C bus hosting the AXP228.
+  cpu-supply:
+    description: Shared CPU supply provided by AXP228 DCDC2.
 
   king,emmc-boot:
     type: boolean
@@ -45,6 +44,6 @@ required:
   - reg
   - clocks
   - "#clock-cells"
-  - king,pmic-bus
+  - cpu-supply
 
 additionalProperties: false
