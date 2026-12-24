@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/thermal/nexell,s5p6818-tmu.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Nexell S5P6818 thermal monitor units
+
+maintainers:
+  - Chocola-X <chocola@nekopara.uk>
+
+description: |
+  The two monitor units have independent sample and trim registers.
+  TIEOFF word 76 controls the eFuse sensing cycle for both units.
+
+properties:
+  compatible:
+    enum:
+      - nexell,s5p6818-tmu0
+      - nexell,s5p6818-tmu1
+
+  reg:
+    minItems: 1
+    items:
+      - description: TMU register block
+      - description: Legacy private mapping of TIEOFF word 76
+
+  reg-names:
+    minItems: 1
+    items:
+      - const: tmu
+      - const: sense
+
+  nexell,tieoff:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: System controller containing TIEOFF word 76.
+
+  clocks:
+    maxItems: 1
+
+  clock-names:
+    const: tmu_apbif
+
+  "#thermal-sensor-cells":
+    const: 0
+
+if:
+  required:
+    - nexell,tieoff
+then:
+  properties:
+    reg:
+      maxItems: 1
+    reg-names:
+      maxItems: 1
+else:
+  properties:
+    compatible:
+      const: nexell,s5p6818-tmu0
+    reg:
+      minItems: 2
+    reg-names:
+      minItems: 2
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - clocks
+  - clock-names
+  - "#thermal-sensor-cells"
+
+additionalProperties: false
