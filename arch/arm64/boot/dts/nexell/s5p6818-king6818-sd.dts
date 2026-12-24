@@ -239,6 +239,19 @@
 		};
 	};
 
+	hdmi-sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "KING6818 HDMI";
+
+		simple-audio-card,cpu {
+			sound-dai = <&spdif>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&hdmi>;
+		};
+	};
+
 	soc {
 		dma0: dma-controller@c0000000 {
 			compatible = "arm,pl080", "arm,primecell";
@@ -252,6 +265,31 @@
 			mem-bus-interface-ahb1;
 			memcpy-burst-size = <16>;
 			memcpy-bus-width = <32>;
+		};
+
+		dma1: dma-controller@c0001000 {
+			compatible = "arm,pl080", "arm,primecell";
+			reg = <0xc0001000 0x1000>;
+			arm,primecell-periphid = <0x00041080>;
+			interrupts = <GIC_SPI 2 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&pclk>;
+			clock-names = "apb_pclk";
+			#dma-cells = <2>;
+			lli-bus-interface-ahb1;
+			mem-bus-interface-ahb1;
+			memcpy-burst-size = <16>;
+			memcpy-bus-width = <32>;
+		};
+
+		spdif: spdif@c0059000 {
+			compatible = "nexell,s5p6818-spdif-tx";
+			reg = <0xc0059000 0x40>, <0xc00b8000 0x8>;
+			clocks = <&clkpwr S5P6818_PLL0>;
+			clock-names = "pll0";
+			resets = <&rst 43>;
+			dmas = <&dma1 6 2>;
+			dma-names = "tx";
+			#sound-dai-cells = <0>;
 		};
 
 		i2s0: i2s@c0055000 {
@@ -269,8 +307,11 @@
 			compatible = "nexell,s5p6818-hdmi-display";
 			reg = <0xc0102000 0x100>, <0xc0102800 0x1d8>,
 			      <0xc0101014 0x10>, <0xc0200000 0x10200>,
-			      <0xc00f0000 0x84>;
-			reg-names = "mlc", "dpc", "sync", "hdmi", "phy";
+			      <0xc00f0000 0x84>, <0xc0230000 0x60>,
+			      <0xc0240000 0x5c>, <0xc0105000 0x8>;
+			reg-names = "mlc", "dpc", "sync", "hdmi", "phy",
+				    "spdif-in", "audio-mux", "audio-clk";
+			#sound-dai-cells = <0>;
 			clocks = <&clkpwr S5P6818_DISP_BCLK>,
 				 <&clkpwr S5P6818_DISP_PCLK>,
 				 <&clkpwr S5P6818_HDMI_PCLK>;
