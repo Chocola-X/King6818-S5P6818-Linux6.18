@@ -157,6 +157,10 @@ static const struct coda_codec coda7_codecs[] = {
 	CODA_CODEC(CODA7_MODE_DECODE_MJPG, V4L2_PIX_FMT_JPEG,   V4L2_PIX_FMT_YUV420, 8192, 8192),
 };
 
+static const struct coda_codec coda_nexell_codecs[] = {
+	CODA_CODEC(CODA9_MODE_DECODE_H264, V4L2_PIX_FMT_H264, V4L2_PIX_FMT_YUV420, 1920, 1088),
+};
+
 static const struct coda_codec coda9_codecs[] = {
 	CODA_CODEC(CODA9_MODE_ENCODE_H264, V4L2_PIX_FMT_YUV420, V4L2_PIX_FMT_H264,   1920, 1088),
 	CODA_CODEC(CODA9_MODE_ENCODE_MP4,  V4L2_PIX_FMT_YUV420, V4L2_PIX_FMT_MPEG4,  1920, 1088),
@@ -204,6 +208,18 @@ static const struct coda_video_device coda_bit_jpeg_encoder = {
 	.dst_formats = {
 		V4L2_PIX_FMT_JPEG,
 	},
+};
+
+static const struct coda_video_device coda_nexell_decoder = {
+	.name = "coda-video-decoder",
+	.type = CODA_INST_DECODER,
+	.ops = &coda_bit_decode_ops,
+	.src_formats = { V4L2_PIX_FMT_H264 },
+	.dst_formats = { V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_YUV420 },
+};
+
+static const struct coda_video_device *coda_nexell_devices[] = {
+	&coda_nexell_decoder,
 };
 
 static const struct coda_video_device coda_bit_decoder = {
@@ -822,7 +838,7 @@ static int coda_s_fmt(struct coda_ctx *ctx, struct v4l2_format *f,
 		ctx->tiled_map_type = GDI_TILED_FRAME_MB_RASTER_MAP;
 		break;
 	case V4L2_PIX_FMT_NV12:
-		if (!disable_tiling && ctx->use_bit &&
+		if (!disable_tiling && !ctx->dev->devtype->is_s5p6818 && ctx->use_bit &&
 		    ctx->dev->devtype->product == CODA_960) {
 			ctx->tiled_map_type = GDI_TILED_FRAME_MB_RASTER_MAP;
 			break;
@@ -2494,10 +2510,12 @@ static int coda_ctrls_setup(struct coda_ctx *ctx)
 {
 	v4l2_ctrl_handler_init(&ctx->ctrls, 2);
 
-	v4l2_ctrl_new_std(&ctx->ctrls, &coda_ctrl_ops,
-		V4L2_CID_HFLIP, 0, 1, 1, 0);
-	v4l2_ctrl_new_std(&ctx->ctrls, &coda_ctrl_ops,
-		V4L2_CID_VFLIP, 0, 1, 1, 0);
+	if (!ctx->dev->devtype->is_s5p6818) {
+		v4l2_ctrl_new_std(&ctx->ctrls, &coda_ctrl_ops,
+			V4L2_CID_HFLIP, 0, 1, 1, 0);
+		v4l2_ctrl_new_std(&ctx->ctrls, &coda_ctrl_ops,
+			V4L2_CID_VFLIP, 0, 1, 1, 0);
+	}
 	if (ctx->inst_type == CODA_INST_ENCODER) {
 		v4l2_ctrl_new_std(&ctx->ctrls, &coda_ctrl_ops,
 				  V4L2_CID_MIN_BUFFERS_FOR_OUTPUT,
@@ -2578,6 +2596,7 @@ int coda_encoder_queue_init(void *priv, struct vb2_queue *src_vq,
 int coda_decoder_queue_init(void *priv, struct vb2_queue *src_vq,
 			    struct vb2_queue *dst_vq)
 {
+	struct coda_ctx *ctx = priv;
 	int ret;
 
 	src_vq->type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
@@ -2589,9 +2608,14 @@ int coda_decoder_queue_init(void *priv, struct vb2_queue *src_vq,
 		return ret;
 
 	dst_vq->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-	dst_vq->io_modes = VB2_DMABUF | VB2_MMAP;
-	dst_vq->dma_attrs = DMA_ATTR_NO_KERNEL_MAPPING;
-	dst_vq->mem_ops = &vb2_dma_contig_memops;
+	if (ctx->dev->devtype->is_s5p6818) {
+		dst_vq->io_modes = VB2_MMAP;
+		dst_vq->mem_ops = &vb2_vmalloc_memops;
+	} else {
+		dst_vq->io_modes = VB2_DMABUF | VB2_MMAP;
+		dst_vq->dma_attrs = DMA_ATTR_NO_KERNEL_MAPPING;
+		dst_vq->mem_ops = &vb2_dma_contig_memops;
+	}
 
 	return coda_queue_init(priv, dst_vq);
 }
@@ -2656,7 +2680,8 @@ static int coda_open(struct file *file)
 		 * Freescale. As a workaround, disable BWB for all decoders.
 		 * The enable_bwb module parameter allows to override this.
 		 */
-		if (enable_bwb || ctx->inst_type == CODA_INST_ENCODER)
+		if (enable_bwb || dev->devtype->is_s5p6818 ||
+		    ctx->inst_type == CODA_INST_ENCODER)
 			ctx->frame_mem_ctrl = CODA9_FRAME_ENABLE_BWB;
 		fallthrough;
 	case CODA_HX4:
@@ -2797,7 +2822,15 @@ static int coda_hw_init(struct coda_dev *dev)
 	if (ret)
 		goto err_clk_ahb;
 
-	reset_control_reset(dev->rstc);
+	if (dev->devtype->reset) {
+		ret = dev->devtype->reset(dev);
+		if (ret) {
+			clk_disable_unprepare(dev->clk_ahb);
+			goto err_clk_ahb;
+		}
+	} else {
+		reset_control_reset(dev->rstc);
+	}
 
 	/*
 	 * Copy the first CODA_ISRAM_SIZE in the internal SRAM.
@@ -2973,6 +3006,8 @@ static int coda_firmware_request(struct coda_dev *dev)
 		return -EINVAL;
 
 	fw = dev->devtype->firmware[dev->firmware];
+	if (!fw)
+		return -ENOENT;
 
 	dev_dbg(dev->dev, "requesting firmware '%s' for %s\n", fw,
 		coda_product_name(dev->devtype->product));
@@ -3003,6 +3038,12 @@ static void coda_fw_callback(const struct firmware *fw, void *context)
 		 */
 		dev_info(dev->dev, "Using fallback firmware %s\n",
 			 dev->devtype->firmware[dev->firmware]);
+	}
+
+	if (fw->size < CODA_ISRAM_SIZE) {
+		dev_err(dev->dev, "firmware too short\n");
+		release_firmware(fw);
+		goto put_pm;
 	}
 
 	/* allocate auxiliary per-device code buffer for the BIT processor */
@@ -3057,9 +3098,24 @@ enum coda_platform {
 	CODA_IMX53,
 	CODA_IMX6Q,
 	CODA_IMX6DL,
+	CODA_S5P6818,
 };
 
 static const struct coda_devtype coda_devdata[] = {
+	[CODA_S5P6818] = {
+		.firmware_product = 0xc521,
+		.is_s5p6818    = true,
+		.probe        = coda_s5p6818_probe,
+		.reset        = coda_s5p6818_reset,
+		.firmware     = { "nexell/s5p6818-coda960.bin" },
+		.product      = CODA_960,
+		.codecs       = coda_nexell_codecs,
+		.num_codecs   = ARRAY_SIZE(coda_nexell_codecs),
+		.vdevs        = coda_nexell_devices,
+		.num_vdevs    = ARRAY_SIZE(coda_nexell_devices),
+		.workbuf_size = 80 * 1024,
+		.tempbuf_size = 204 * 1024,
+	},
 	[CODA_IMX27] = {
 		.firmware     = {
 			"vpu_fw_imx27_TO2.bin",
@@ -3137,6 +3193,7 @@ static const struct coda_devtype coda_devdata[] = {
 };
 
 static const struct of_device_id coda_dt_ids[] = {
+	{ .compatible = "nexell,s5p6818-coda960", .data = &coda_devdata[CODA_S5P6818] },
 	{ .compatible = "fsl,imx27-vpu", .data = &coda_devdata[CODA_IMX27] },
 	{ .compatible = "fsl,imx51-vpu", .data = &coda_devdata[CODA_IMX51] },
 	{ .compatible = "fsl,imx53-vpu", .data = &coda_devdata[CODA_IMX53] },
@@ -3207,21 +3264,29 @@ static int coda_probe(struct platform_device *pdev)
 		}
 	}
 
-	dev->rstc = devm_reset_control_get_optional_exclusive(&pdev->dev,
-							      NULL);
-	if (IS_ERR(dev->rstc)) {
-		ret = PTR_ERR(dev->rstc);
-		dev_err(&pdev->dev, "failed get reset control: %d\n", ret);
-		return ret;
+	if (dev->devtype->probe) {
+		ret = dev->devtype->probe(dev);
+		if (ret)
+			return dev_err_probe(dev->dev, ret, "platform setup failed\n");
+	} else {
+		dev->rstc = devm_reset_control_get_optional_exclusive(&pdev->dev,
+								      NULL);
+		if (IS_ERR(dev->rstc)) {
+			ret = PTR_ERR(dev->rstc);
+			dev_err(&pdev->dev, "failed get reset control: %d\n", ret);
+			return ret;
+		}
 	}
 
-	/* Get IRAM pool from device tree */
-	pool = of_gen_pool_get(np, "iram", 0);
-	if (!pool) {
-		dev_err(&pdev->dev, "iram pool not available\n");
-		return -ENOMEM;
+	if (dev->devtype->iram_size) {
+		/* Get IRAM pool from device tree */
+		pool = of_gen_pool_get(np, "iram", 0);
+		if (!pool) {
+			dev_err(&pdev->dev, "iram pool not available\n");
+			return -ENOMEM;
+		}
+		dev->iram_pool = pool;
 	}
-	dev->iram_pool = pool;
 
 	/* Get vdoa_data if supported by the platform */
 	dev->vdoa = coda_get_vdoa_data();
@@ -3256,18 +3321,20 @@ static int coda_probe(struct platform_device *pdev)
 			goto err_v4l2_register;
 	}
 
-	dev->iram.size = dev->devtype->iram_size;
-	dev->iram.vaddr = gen_pool_dma_alloc(dev->iram_pool, dev->iram.size,
-					     &dev->iram.paddr);
-	if (!dev->iram.vaddr) {
-		dev_warn(&pdev->dev, "unable to alloc iram\n");
-	} else {
-		memset(dev->iram.vaddr, 0, dev->iram.size);
-		dev->iram.blob.data = dev->iram.vaddr;
-		dev->iram.blob.size = dev->iram.size;
-		dev->iram.dentry = debugfs_create_blob("iram", 0444,
-						       dev->debugfs_root,
-						       &dev->iram.blob);
+	if (dev->iram_pool) {
+		dev->iram.size = dev->devtype->iram_size;
+		dev->iram.vaddr = gen_pool_dma_alloc(dev->iram_pool, dev->iram.size,
+						     &dev->iram.paddr);
+		if (!dev->iram.vaddr) {
+			dev_warn(&pdev->dev, "unable to alloc iram\n");
+		} else {
+			memset(dev->iram.vaddr, 0, dev->iram.size);
+			dev->iram.blob.data = dev->iram.vaddr;
+			dev->iram.blob.size = dev->iram.size;
+			dev->iram.dentry = debugfs_create_blob("iram", 0444,
+							       dev->debugfs_root,
+							       &dev->iram.blob);
+		}
 	}
 
 	dev->workqueue = alloc_ordered_workqueue("coda", WQ_MEM_RECLAIM);

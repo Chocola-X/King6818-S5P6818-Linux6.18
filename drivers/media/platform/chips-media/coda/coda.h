@@ -55,9 +55,15 @@ enum coda_product {
 
 struct coda_video_device;
 
+struct coda_dev;
+
 struct coda_devtype {
+	int (*probe)(struct coda_dev *dev);
+	int (*reset)(struct coda_dev *dev);
 	char			*firmware[3];
 	enum coda_product	product;
+	u16			firmware_product;
+	bool			is_s5p6818;
 	const struct coda_codec	*codecs;
 	unsigned int		num_codecs;
 	const struct coda_video_device **vdevs;
@@ -88,6 +94,7 @@ struct coda_dev {
 	struct clk		*clk_ahb;
 	struct reset_control	*rstc;
 
+	struct coda_s5p6818	*nx;
 	struct coda_aux_buf	codebuf;
 	struct coda_aux_buf	tempbuf;
 	struct coda_aux_buf	workbuf;
@@ -316,6 +323,10 @@ int coda_encoder_queue_init(void *priv, struct vb2_queue *src_vq,
 int coda_decoder_queue_init(void *priv, struct vb2_queue *src_vq,
 			    struct vb2_queue *dst_vq);
 
+int coda_s5p6818_copy(struct coda_ctx *ctx, struct vb2_v4l2_buffer *dst);
+int coda_s5p6818_probe(struct coda_dev *dev);
+int coda_s5p6818_soft_reset(struct coda_dev *dev);
+int coda_s5p6818_reset(struct coda_dev *dev);
 int coda_hw_reset(struct coda_ctx *ctx);
 
 void coda_fill_bitstream(struct coda_ctx *ctx, struct list_head *buffer_list);

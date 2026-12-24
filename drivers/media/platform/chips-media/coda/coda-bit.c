@@ -117,7 +117,7 @@ int coda_hw_reset(struct coda_ctx *ctx)
 
 	lockdep_assert_held(&dev->coda_mutex);
 
-	if (!dev->rstc)
+	if (!dev->rstc && !dev->devtype->reset)
 		return -ENOENT;
 
 	idx = coda_read(dev, CODA_REG_BIT_RUN_INDEX);
@@ -132,7 +132,10 @@ int coda_hw_reset(struct coda_ctx *ctx)
 		}
 	}
 
-	ret = reset_control_reset(dev->rstc);
+	if (dev->devtype->is_s5p6818)
+		ret = coda_s5p6818_soft_reset(dev);
+	else
+		ret = reset_control_reset(dev->rstc);
 	if (ret < 0)
 		return ret;
 
@@ -470,8 +473,17 @@ static void coda_free_framebuffers(struct coda_ctx *ctx)
 {
 	int i;
 
-	for (i = 0; i < CODA_MAX_FRAMEBUFFERS; i++)
-		coda_free_aux_buf(ctx->dev, &ctx->internal_frames[i].buf);
+	for (i = 0; i < CODA_MAX_FRAMEBUFFERS; i++) {
+		struct coda_aux_buf *buf = &ctx->internal_frames[i].buf;
+
+		if (!ctx->dev->devtype->is_s5p6818) {
+			coda_free_aux_buf(ctx->dev, buf);
+		} else if (buf->vaddr) {
+			dma_free_noncoherent(ctx->dev->dev, buf->size, buf->vaddr,
+					     buf->paddr, DMA_BIDIRECTIONAL);
+			buf->vaddr = NULL;
+		}
+	}
 }
 
 static int coda_alloc_framebuffers(struct coda_ctx *ctx,
@@ -504,8 +516,32 @@ static int coda_alloc_framebuffers(struct coda_ctx *ctx,
 		/* Add space for mvcol buffers */
 		if (dev->devtype->product != CODA_DX6 &&
 		    (ctx->codec->src_fourcc == V4L2_PIX_FMT_H264 ||
-		     (ctx->codec->src_fourcc == V4L2_PIX_FMT_MPEG4 && i == 0)))
-			size += ysize / 4;
+		     (ctx->codec->src_fourcc == V4L2_PIX_FMT_MPEG4 && i == 0))) {
+			if (dev->devtype->is_s5p6818) {
+				/* Nexell firmware needs 1/5 of a 32-aligned YUV420 frame. */
+				unsigned int pixels = ALIGN(q_data->rect.width, 32) *
+						      ALIGN(q_data->rect.height, 32);
+
+				size += ALIGN(DIV_ROUND_UP(pixels * 3, 10), 8);
+			} else {
+				size += ysize / 4;
+			}
+		}
+		if (dev->devtype->is_s5p6818) {
+			struct coda_aux_buf *buf = &ctx->internal_frames[i].buf;
+
+			buf->size = size;
+			buf->vaddr = dma_alloc_noncoherent(dev->dev, size, &buf->paddr,
+							  DMA_BIDIRECTIONAL, GFP_KERNEL);
+			if (!buf->vaddr) {
+				coda_free_framebuffers(ctx);
+				return -ENOMEM;
+			}
+			dma_sync_single_for_cpu(dev->dev, buf->paddr, size, DMA_BIDIRECTIONAL);
+			memset(buf->vaddr, 0, size);
+			dma_sync_single_for_device(dev->dev, buf->paddr, size, DMA_BIDIRECTIONAL);
+			continue;
+		}
 		name = kasprintf(GFP_KERNEL, "fb%d", i);
 		if (!name) {
 			coda_free_framebuffers(ctx);
@@ -924,6 +960,8 @@ static u32 coda_supported_firmwares[] = {
 	CODA_FIRMWARE_VERNUM(CODA_960, 2, 1, 9),
 	CODA_FIRMWARE_VERNUM(CODA_960, 2, 3, 10),
 	CODA_FIRMWARE_VERNUM(CODA_960, 3, 1, 1),
+	/* Nexell Blackbird 2.3.10 reports project 0xc521, version 2.1.10. */
+	CODA_FIRMWARE_VERNUM(0xc521, 2, 1, 10),
 };
 
 static bool coda_firmware_supported(u32 vernum)
@@ -977,7 +1015,7 @@ int coda_check_firmware(struct coda_dev *dev)
 	clk_disable_unprepare(dev->clk_per);
 	clk_disable_unprepare(dev->clk_ahb);
 
-	if (product != dev->devtype->product) {
+	if (product != (dev->devtype->firmware_product ?: dev->devtype->product)) {
 		v4l2_err(&dev->v4l2_dev,
 			 "Wrong firmware. Hw: %s, Fw: %s, Version: %u.%u.%u\n",
 			 coda_product_name(dev->devtype->product),
@@ -986,7 +1024,7 @@ int coda_check_firmware(struct coda_dev *dev)
 	}
 
 	v4l2_info(&dev->v4l2_dev, "Initialized %s.\n",
-		  coda_product_name(product));
+		  coda_product_name(dev->devtype->product));
 
 	if (coda_firmware_supported(data)) {
 		v4l2_info(&dev->v4l2_dev, "Firmware version: %u.%u.%u\n",
@@ -1010,6 +1048,13 @@ err_clk_per:
 static void coda9_set_frame_cache(struct coda_ctx *ctx, u32 fourcc)
 {
 	u32 cache_size, cache_config;
+
+	if (ctx->dev->devtype->is_s5p6818) {
+		/* Linear map, merge mode 3, way shape 15, no burst. */
+		coda_write(ctx->dev, (3 << 9) | (15 << 5),
+			   CODA9_CMD_SET_FRAME_CACHE_CONFIG);
+		return;
+	}
 
 	if (ctx->tiled_map_type == GDI_LINEAR_FRAME_MAP) {
 		/* Luma 2x0 page, 2x6 cache, chroma 2x0 page, 2x4 cache size */
@@ -1724,7 +1769,7 @@ static void coda_seq_end_work(struct work_struct *work)
 	 * from the output stream after the h.264 decoder has run. Resetting the
 	 * hardware after the decoder has finished seems to help.
 	 */
-	if (dev->devtype->product == CODA_960)
+	if (dev->devtype->product == CODA_960 && !dev->devtype->is_s5p6818)
 		coda_hw_reset(ctx);
 
 	kfifo_init(&ctx->bitstream_fifo,
@@ -2000,7 +2045,7 @@ static int __coda_decoder_seq_init(struct coda_ctx *ctx)
 	 * regions in displayed frames) and a broken order of frames (earlier
 	 * frames are sporadically displayed after later frames).
 	 */
-	if (ctx->use_vdoa)
+	if (ctx->use_vdoa || dev->devtype->is_s5p6818)
 		ctx->num_internal_frames += 1;
 	if (ctx->num_internal_frames > CODA_MAX_FRAMEBUFFERS) {
 		v4l2_err(&dev->v4l2_dev,
@@ -2200,7 +2245,10 @@ static int coda_prepare_decode(struct coda_ctx *ctx)
 	if (dev->devtype->product == CODA_960)
 		coda_set_gdi_regs(ctx);
 
-	if (ctx->use_vdoa &&
+	if (dev->devtype->is_s5p6818) {
+		/* Blackbird reuses the previous rotator address on drain. */
+		coda_write(dev, 0, CODA9_CMD_DEC_PIC_ROT_INDEX);
+	} else if (ctx->use_vdoa &&
 	    ctx->display_idx >= 0 &&
 	    ctx->display_idx < ctx->num_internal_frames) {
 		vdoa_device_run(ctx->vdoa,
@@ -2312,7 +2360,7 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 	u32 src_fourcc;
 	int success;
 	u32 err_mb;
-	int err_vdoa = 0;
+	int err_copy = 0;
 	u32 val;
 
 	if (ctx->aborting)
@@ -2406,7 +2454,7 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 	if (ctx->use_vdoa &&
 	    ctx->display_idx >= 0 &&
 	    ctx->display_idx < ctx->num_internal_frames) {
-		err_vdoa = vdoa_wait_for_completion(ctx->vdoa);
+		err_copy = vdoa_wait_for_completion(ctx->vdoa);
 	}
 
 	ctx->frm_dis_flg = coda_read(dev,
@@ -2523,6 +2571,9 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 		dst_buf->flags &= ~(V4L2_BUF_FLAG_KEYFRAME |
 					     V4L2_BUF_FLAG_PFRAME |
 					     V4L2_BUF_FLAG_BFRAME);
+		if (dev->devtype->is_s5p6818)
+			err_copy = coda_s5p6818_copy(ctx, dst_buf);
+
 		dst_buf->flags |= ready_frame->type;
 		meta = &ready_frame->meta;
 		if (meta->last && !coda_reorder_enable(ctx)) {
@@ -2550,7 +2601,7 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 		vb2_set_plane_payload(&dst_buf->vb2_buf, 0,
 				      q_data_dst->sizeimage);
 
-		if (ready_frame->error || err_vdoa)
+		if (ready_frame->error || err_copy)
 			coda_m2m_buf_done(ctx, dst_buf, VB2_BUF_STATE_ERROR);
 		else
 			coda_m2m_buf_done(ctx, dst_buf, VB2_BUF_STATE_DONE);
