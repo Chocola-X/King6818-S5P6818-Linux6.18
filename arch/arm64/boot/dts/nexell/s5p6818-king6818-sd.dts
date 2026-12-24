@@ -76,6 +76,33 @@
 
 / {
 	soc {
+		video-codec@c0080000 {
+			compatible = "nexell,s5p6818-coda960";
+			reg = <0xc0080000 0x4000>, <0xc00c7000 4>;
+			reg-names = "vpu", "clkenb";
+			interrupts = <GIC_SPI 46 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 47 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "bit", "jpeg";
+			clocks = <&clkpwr S5P6818_CODA_PCLK>,
+				 <&clkpwr S5P6818_CODA_BCLK>;
+			clock-names = "per", "ahb";
+			resets = <&rst 63>, <&rst 61>, <&rst 62>;
+			reset-names = "core", "axi", "apb";
+			nexell,pmu = <&pads>;
+			nexell,async-req = <&async_req>;
+			nexell,async-ack = <&async_ack>;
+		};
+
+		async_req: syscon@c0011114 {
+			compatible = "nexell,s5p6818-async-req", "syscon";
+			reg = <0xc0011114 4>;
+		};
+
+		async_ack: syscon@c001120c {
+			compatible = "nexell,s5p6818-async-ack", "syscon";
+			reg = <0xc001120c 4>;
+		};
+
 		tmu_tieoff: syscon@c0011130 {
 			compatible = "nexell,s5p6818-tmu-tieoff", "syscon";
 			reg = <0xc0011130 4>;
