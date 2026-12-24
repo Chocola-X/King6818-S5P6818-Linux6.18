@@ -71,6 +71,7 @@ static struct platform_driver king6818_driver = {
 	.driver = {
 		.name = "king6818-dwmac",
 		.of_match_table = king6818_match,
+		.pm = &stmmac_pltfr_pm_ops,
 	},
 };
 builtin_platform_driver(king6818_driver);
