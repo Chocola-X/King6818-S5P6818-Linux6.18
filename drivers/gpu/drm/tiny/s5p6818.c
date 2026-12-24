@@ -74,6 +74,11 @@
 #define VIC_720P60		4
 #define VIC_1080P60		16
 
+static bool fallback_1080p;
+module_param(fallback_1080p, bool, 0444);
+MODULE_PARM_DESC(fallback_1080p,
+		 "Prefer 1080p60 instead of 720p60 only when EDID is unavailable");
+
 struct nx_display {
 	struct drm_device drm;
 	struct drm_simple_display_pipe pipe;
@@ -125,17 +130,33 @@ static enum drm_connector_status nx_detect(struct drm_connector *connector, bool
 	return connected ? connector_status_connected : connector_status_disconnected;
 }
 
+static int nx_add_fallback(struct drm_connector *connector, u8 vic, bool preferred)
+{
+	struct drm_display_mode *mode;
+
+	mode = drm_display_mode_from_cea_vic(connector->dev, vic);
+	if (!mode)
+		return 0;
+
+	if (preferred)
+		mode->type |= DRM_MODE_TYPE_PREFERRED;
+	drm_mode_probed_add(connector, mode);
+	return 1;
+}
+
 static int nx_get_modes(struct drm_connector *connector)
 {
 	struct nx_display *nx = to_nx(connector->dev);
 	struct drm_display_mode *mode;
 	const struct drm_edid *edid;
+	bool missing, prefer_1080p;
 	int count, idx;
 
 	if (!drm_dev_enter(connector->dev, &idx))
 		return -ENODEV;
 
 	edid = drm_edid_read(connector);
+	missing = !edid;
 	drm_dev_exit(idx);
 	drm_edid_connector_update(connector, edid);
 	drm_edid_free(edid);
@@ -145,15 +166,21 @@ static int nx_get_modes(struct drm_connector *connector)
 			return count;
 	}
 
-	/* No usable EDID timings. Retain the firmware's safe mode. */
-	mode = drm_display_mode_from_cea_vic(connector->dev,
-			!nx->can_switch && nx->width == 1920 ? VIC_1080P60 : VIC_720P60);
-	if (!mode)
-		return count;
+	/* Old DTs cannot latch new DPC timings. Keep the live mode only. */
+	if (!nx->can_switch)
+		return count + nx_add_fallback(connector, nx->width == 1920 ?
+					       VIC_1080P60 : VIC_720P60, true);
 
-	mode->type |= DRM_MODE_TYPE_PREFERRED;
-	drm_mode_probed_add(connector, mode);
-	return count + 1;
+	/* A readable EDID must not gain an unadvertised 1080p mode. */
+	prefer_1080p = missing && fallback_1080p;
+	count += nx_add_fallback(connector, VIC_720P60, !prefer_1080p);
+	if (missing) {
+		count += nx_add_fallback(connector, VIC_1080P60, prefer_1080p);
+		drm_dbg_kms(connector->dev, "No EDID, fallback preference %up60\n",
+			    prefer_1080p ? 1080 : 720);
+	}
+
+	return count;
 }
 
 static const struct drm_connector_helper_funcs nx_connector_helper_funcs = {

@@ -83,7 +83,11 @@ I2C1 and I2C2 use the system peripheral clock.
 The s5p6818 DRM module takes over MLC0 RGB1, DPC0 and HDMI from the
 boot loader. It requires a running pipeline and the reserved 8 MiB
 framebuffer. The connector polls HPD and uses I2C0 for DDC. It supports
-CTA 720p60 and 1080p60, with 720p60 as the missing EDID fallback.
+CTA 720p60 and 1080p60. When EDID is unavailable, both modes are
+selectable on DTs with DPC_DATAFLUSH. The default is 720p60. For a
+known 1080p sink, use the s5p6818 module option fallback_1080p=1.
+This does not force HPD, install a synthetic EDID or override readable
+sink capabilities. Older DTs retain only the firmware mode.
 With no sink the fbdev client can defer setup until the first hotplug.
 The virtual framebuffer size does not indicate the active signal mode.
 Check the HDMI connector and DRM CRTC state instead. To keep the
