@@ -31,6 +31,30 @@
 
 };
 
+/delete-node/ &pclk;
+
+&uclk {
+	/* UART0 is pinned to PLL0 / 16 before the first CPU transition. */
+	/delete-property/ clock-frequency;
+	compatible = "fixed-factor-clock";
+	clocks = <&clkpwr S5P6818_PLL0>;
+	clock-mult = <1>;
+	clock-div = <16>;
+};
+
+&{/soc/timer@c0017000} {
+	/delete-property/ clock-frequency;
+	clocks = <&clkpwr S5P6818_PCLK>;
+};
+
+&{/soc/watchdog@c0019000} {
+	clocks = <&clkpwr S5P6818_PCLK>;
+};
+
+&gmac {
+	clocks = <&clkpwr S5P6818_PCLK>;
+};
+
 &pads {
 	sd_pins: sdmmc0-pins {
 		function = "sdmmc0";
@@ -52,7 +76,7 @@
 			compatible = "nexell,s5p6818-tmu0";
 			reg = <0xc0096000 0x100>, <0xc0011130 4>;
 			reg-names = "tmu", "sense";
-			clocks = <&pclk>;
+			clocks = <&clkpwr S5P6818_PCLK>;
 			clock-names = "tmu_apbif";
 			#thermal-sensor-cells = <0>;
 		};
@@ -173,12 +197,13 @@
 			compatible = "nexell,s5p6818-clkpwr", "king,king6818-cpufreq";
 			#clock-cells = <1>;
 			clocks = <&xtal>;
-			reg = <0xc0010000 0x44>, <0xc00a9000 8>;
+			reg = <0xc0010000 0x58>, <0xc00a9000 8>;
 			cpu-supply = <&vdd_arm>;
 		};
 
 		sd_clk: clock-controller@c00c5000 {
 			compatible = "nexell,s5p6818-sdhc0-clock";
+			clocks = <&clkpwr S5P6818_PLL0>;
 			resets = <&rst 39>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&sd_pins>;
@@ -188,6 +213,7 @@
 
 		emmc_clk: clock-controller@c00cd000 {
 			compatible = "king,king6818-sdhc2-clock";
+			clocks = <&clkpwr S5P6818_PLL0>;
 			resets = <&rst 41>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&emmc_pins>;
@@ -215,6 +241,7 @@
 
 		usb_clk: clock-controller@c006b000 {
 			compatible = "king,king6818-usb-clock";
+			clocks = <&clkpwr S5P6818_PLL0>;
 			resets = <&rst 56>;
 			reg = <0xc006b000 0x10>, <0xc0011014 0x14>;
 			hub-reset-gpios = <&pads 40 GPIO_ACTIVE_LOW>;
@@ -239,6 +266,7 @@
 
 		vr_clk: clock-controller@c00c3000 {
 			compatible = "king,king6818-vr-clock";
+			clocks = <&clkpwr S5P6818_G3D_BCLK>;
 			resets = <&rst 65>;
 			reg = <0xc00c3000 4>;
 			#clock-cells = <0>;
@@ -345,7 +373,7 @@
 			reg = <0xc0000000 0x1000>;
 			arm,primecell-periphid = <0x00041080>;
 			interrupts = <GIC_SPI 1 IRQ_TYPE_LEVEL_HIGH>;
-			clocks = <&pclk>;
+			clocks = <&clkpwr S5P6818_PCLK>;
 			clock-names = "apb_pclk";
 			#dma-cells = <2>;
 			lli-bus-interface-ahb1;
@@ -359,7 +387,7 @@
 			reg = <0xc0001000 0x1000>;
 			arm,primecell-periphid = <0x00041080>;
 			interrupts = <GIC_SPI 2 IRQ_TYPE_LEVEL_HIGH>;
-			clocks = <&pclk>;
+			clocks = <&clkpwr S5P6818_PCLK>;
 			clock-names = "apb_pclk";
 			#dma-cells = <2>;
 			lli-bus-interface-ahb1;

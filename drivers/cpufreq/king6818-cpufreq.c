@@ -4,6 +4,7 @@
  * Voltage limits are specific to the measured IDS=11 RO=100 sample.
  */
 #include <linux/bitrev.h>
+#include <linux/clk.h>
 #include <linux/cpufreq.h>
 #include <linux/regulator/consumer.h>
 #include <linux/of.h>
@@ -12,11 +13,14 @@
 #include <linux/platform_device.h>
 #include <linux/thermal.h>
 
+#include <dt-bindings/clock/nexell,s5p6818-clkpwr.h>
+
 #define PLL1 0x0c
 #define NORMAL BIT(28)
 #define POWER_DOWN BIT(29)
 
 static void __iomem *clk;
+static struct clk *cpu_pll;
 #ifdef CONFIG_KING6818_OC_1500
 static unsigned int max_mhz = 1500;
 #else
@@ -94,6 +98,10 @@ static int set_pll(unsigned int khz)
 		ret = update_pll(pms | NORMAL);
 	}
 	local_irq_restore(flags);
+
+	/* Refresh the read-only CCF view and both cluster divider chains. */
+	if (clk_get_rate(cpu_pll) != khz * 1000UL)
+		return -EIO;
 	return ret;
 }
 
@@ -172,8 +180,18 @@ static void king_restore(void)
 		pr_err("king6818: DCDC2 restore failed\n");
 }
 
+static void king_clk_put(void *data)
+{
+	clk_put(data);
+}
+
 static int king_probe(struct platform_device *pdev)
 {
+	struct of_phandle_args spec = {
+		.np = pdev->dev.of_node,
+		.args_count = 1,
+		.args = { S5P6818_PLL1 },
+	};
 	void __iomem *uart, *sd, *ecid;
 	u32 bin, fused;
 	int i, ret;
@@ -194,6 +212,13 @@ static int king_probe(struct platform_device *pdev)
 	iounmap(ecid);
 	if (fused || bitrev8(bin >> 16) != 11 || bitrev8(bin >> 24) != 100)
 		return dev_err_probe(&pdev->dev, -ENODEV, "untested ASV sample\n");
+
+	cpu_pll = of_clk_get_from_provider(&spec);
+	if (IS_ERR(cpu_pll))
+		return dev_err_probe(&pdev->dev, PTR_ERR(cpu_pll), "PLL1 unavailable\n");
+	ret = devm_add_action_or_reset(&pdev->dev, king_clk_put, cpu_pll);
+	if (ret)
+		return ret;
 
 	clk = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(clk))

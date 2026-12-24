@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* KING6818 SD firmware handoff. No runtime gating.
+/* KING6818 firmware handoff. No runtime gating.
  * Sequences from Nexell clk-s5pxx18, phy-nexell-usb2 and Mali platform.
  */
+#include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/iopoll.h>
 #include <linux/gpio/consumer.h>
@@ -105,40 +106,56 @@ static int vr_start(void __iomem *clk, struct platform_device *pdev)
 	return ret;
 }
 
+struct king_clk_data {
+	int (*start)(void __iomem *clk, struct platform_device *pdev);
+	unsigned int div;
+	unsigned long parent_rate;
+};
+
+static const struct king_clk_data mmc_clk = { sdhc_start, 4, 800000000 };
+static const struct king_clk_data usb_clk = { usb_start, 66, 800000000 };
+static const struct king_clk_data gpu_clk = { vr_start, 1, 400000000 };
+
 static int king_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
+	const struct king_clk_data *data = device_get_match_data(dev);
 	void __iomem *clk = devm_platform_ioremap_resource(pdev, 0);
-	unsigned long rate = (unsigned long)device_get_match_data(dev);
+	struct clk *parent;
 	struct clk_hw *hw;
 	int ret;
 
 	if (IS_ERR(clk))
 		return PTR_ERR(clk);
-	switch (rate) {
-	case 200000000:
-		ret = sdhc_start(clk, pdev);
-		break;
-	case 400000000:
-		ret = vr_start(clk, pdev);
-		break;
-	default:
-		ret = usb_start(clk, pdev);
-		break;
-	}
+
+	parent = devm_clk_get_optional(dev, NULL);
+	if (IS_ERR(parent))
+		return dev_err_probe(dev, PTR_ERR(parent), "parent clock unavailable\n");
+	if (parent && clk_get_rate(parent) != data->parent_rate)
+		return dev_err_probe(dev, -EINVAL, "unexpected parent rate\n");
+
+	ret = data->start(clk, pdev);
 	if (ret)
 		return dev_err_probe(dev, ret, "clock start failed\n");
-	hw = devm_clk_hw_register_fixed_rate(dev, dev_name(dev), NULL, 0, rate);
+
+	if (parent)
+		hw = devm_clk_hw_register_fixed_factor_parent_hw(dev, dev_name(dev),
+								__clk_get_hw(parent),
+								0, 1, data->div);
+	else
+		/* The original SD DT did not provide a parent. */
+		hw = devm_clk_hw_register_fixed_rate(dev, dev_name(dev), NULL, 0,
+						    data->parent_rate / data->div);
 	if (IS_ERR(hw))
 		return PTR_ERR(hw);
 	return devm_of_clk_add_hw_provider(dev, of_clk_hw_simple_get, hw);
 }
 
 static const struct of_device_id king_clocks[] = {
-	{ .compatible = "nexell,s5p6818-sdhc0-clock", .data = (void *)200000000 },
-	{ .compatible = "king,king6818-sdhc2-clock", .data = (void *)200000000 },
-	{ .compatible = "king,king6818-usb-clock", .data = (void *)12121212 },
-	{ .compatible = "king,king6818-vr-clock", .data = (void *)400000000 },
+	{ .compatible = "nexell,s5p6818-sdhc0-clock", .data = &mmc_clk },
+	{ .compatible = "king,king6818-sdhc2-clock", .data = &mmc_clk },
+	{ .compatible = "king,king6818-usb-clock", .data = &usb_clk },
+	{ .compatible = "king,king6818-vr-clock", .data = &gpu_clk },
 	{}
 };
 MODULE_DEVICE_TABLE(of, king_clocks);

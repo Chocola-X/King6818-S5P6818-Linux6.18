@@ -4,6 +4,7 @@
  * Firmware leaves TIMER running from 200 MHz PCLK. Channels 0 and 1
  * share a prescaler. Leave the other channels untouched.
  */
+#include <linux/clk.h>
 #include <linux/clockchips.h>
 #include <linux/clocksource.h>
 #include <linux/interrupt.h>
@@ -82,10 +83,20 @@ static irqreturn_t nx_irq(int irq, void *data)
 
 static int __init nx_init(struct device_node *np)
 {
+	struct clk *clk;
 	u32 pclk, val;
 	int ret, irq;
 
-	if (of_property_read_u32(np, "clock-frequency", &pclk) || !pclk)
+	if (of_property_present(np, "clocks")) {
+		clk = of_clk_get(np, 0);
+		if (IS_ERR(clk))
+			return PTR_ERR(clk);
+		pclk = clk_get_rate(clk);
+		clk_put(clk);
+	} else if (of_property_read_u32(np, "clock-frequency", &pclk)) {
+		return -EINVAL;
+	}
+	if (!pclk)
 		return -EINVAL;
 	irq = irq_of_parse_and_map(np, 0);
 	if (!irq)
