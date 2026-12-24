@@ -411,11 +411,25 @@
 			memcpy-bus-width = <32>;
 		};
 
+		i2s_clk: clock-controller@c00b2000 {
+			compatible = "nexell,s5p6818-i2s-clock";
+			reg = <0xc00b2000 0x10>;
+			clocks = <&clkpwr S5P6818_PLL0>;
+			#clock-cells = <0>;
+		};
+
+		spdif_clk: clock-controller@c00b8000 {
+			compatible = "nexell,s5p6818-spdif-clock";
+			reg = <0xc00b8000 0x8>;
+			clocks = <&clkpwr S5P6818_PLL0>;
+			#clock-cells = <0>;
+		};
+
 		spdif: spdif@c0059000 {
 			compatible = "nexell,s5p6818-spdif-tx";
-			reg = <0xc0059000 0x40>, <0xc00b8000 0x8>;
-			clocks = <&clkpwr S5P6818_PLL0>;
-			clock-names = "pll0";
+			reg = <0xc0059000 0x40>;
+			clocks = <&spdif_clk>;
+			clock-names = "mclk";
 			resets = <&rst 43>;
 			dmas = <&dma1 6 2>;
 			dma-names = "tx";
@@ -425,7 +439,9 @@
 		i2s0: i2s@c0055000 {
 			compatible = "king,king6818-i2s0";
 			resets = <&rst 23>;
-			reg = <0xc0055000 0x18>, <0xc00b2000 0x10>;
+			reg = <0xc0055000 0x18>;
+			clocks = <&i2s_clk>;
+			clock-names = "mclk";
 			pinctrl-names = "default";
 			pinctrl-0 = <&i2s_pins>;
 			#sound-dai-cells = <0>;

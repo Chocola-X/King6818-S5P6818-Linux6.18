@@ -29,6 +29,7 @@
 struct nx_spdif {
 	void __iomem *base;
 	void __iomem *clkgen;
+	struct clk *mclk;
 	struct snd_dmaengine_dai_dma_data tx;
 };
 
@@ -38,6 +39,20 @@ static int nx_spdif_dai_probe(struct snd_soc_dai *dai)
 
 	snd_soc_dai_init_dma_data(dai, &spdif->tx, NULL);
 	return 0;
+}
+
+static int nx_spdif_startup(struct snd_pcm_substream *s, struct snd_soc_dai *dai)
+{
+	struct nx_spdif *spdif = snd_soc_dai_get_drvdata(dai);
+
+	return clk_prepare_enable(spdif->mclk);
+}
+
+static void nx_spdif_shutdown(struct snd_pcm_substream *s, struct snd_soc_dai *dai)
+{
+	struct nx_spdif *spdif = snd_soc_dai_get_drvdata(dai);
+
+	clk_disable_unprepare(spdif->mclk);
 }
 
 static int nx_spdif_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
@@ -81,6 +96,8 @@ static int nx_spdif_trigger(struct snd_pcm_substream *substream, int cmd,
 
 static const struct snd_soc_dai_ops nx_spdif_ops = {
 	.probe = nx_spdif_dai_probe,
+	.startup = nx_spdif_startup,
+	.shutdown = nx_spdif_shutdown,
 	.prepare = nx_spdif_prepare,
 	.trigger = nx_spdif_trigger,
 };
@@ -109,14 +126,38 @@ static void nx_spdif_disable(void *data)
 	writel(0, spdif->clkgen + CLKGEN_ENABLE);
 }
 
+/* Older DTs supply PLL0 and the raw divider registers. */
+static int nx_spdif_legacy_clock(struct platform_device *pdev, struct nx_spdif *spdif)
+{
+	struct device *dev = &pdev->dev;
+	unsigned long rate, div;
+	struct clk *pll;
+
+	spdif->clkgen = devm_platform_ioremap_resource(pdev, 1);
+	if (IS_ERR(spdif->clkgen))
+		return PTR_ERR(spdif->clkgen);
+
+	pll = devm_clk_get_enabled(dev, "pll0");
+	if (IS_ERR(pll))
+		return dev_err_probe(dev, PTR_ERR(pll), "PLL0 unavailable\n");
+
+	/* CLKGEN11 source 0 is fixed PLL0. Leave the CPU PLL untouched. */
+	rate = clk_get_rate(pll);
+	div = DIV_ROUND_CLOSEST(rate, 48000 * 256);
+	if (!div || div > 256 || abs((long)(rate / div) - 12288000) > 122880)
+		return dev_err_probe(dev, -EINVAL, "unsupported PLL0 rate %lu\n", rate);
+
+	writel(FIELD_PREP(CLKGEN_DIV, div - 1), spdif->clkgen + CLKGEN_SOURCE);
+	writel(CLKGEN_RUN, spdif->clkgen + CLKGEN_ENABLE);
+	return devm_add_action_or_reset(dev, nx_spdif_disable, spdif);
+}
+
 static int nx_spdif_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct reset_control *rst;
 	struct nx_spdif *spdif;
 	struct resource *res;
-	struct clk *pll;
-	unsigned long rate, div;
 	int ret;
 
 	spdif = devm_kzalloc(dev, sizeof(*spdif), GFP_KERNEL);
@@ -127,29 +168,18 @@ static int nx_spdif_probe(struct platform_device *pdev)
 	spdif->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(spdif->base))
 		return PTR_ERR(spdif->base);
-	spdif->clkgen = devm_platform_ioremap_resource(pdev, 1);
-	if (IS_ERR(spdif->clkgen))
-		return PTR_ERR(spdif->clkgen);
-
-	pll = devm_clk_get_enabled(dev, "pll0");
-	if (IS_ERR(pll))
-		return dev_err_probe(dev, PTR_ERR(pll), "PLL0 unavailable\n");
-
 	rst = devm_reset_control_get_exclusive_deasserted(dev, NULL);
 	if (IS_ERR(rst))
 		return dev_err_probe(dev, PTR_ERR(rst), "reset unavailable\n");
 
-	/* CLKGEN11 source 0 is fixed PLL0. Leave the CPU PLL untouched. */
-	rate = clk_get_rate(pll);
-	div = DIV_ROUND_CLOSEST(rate, 48000 * 256);
-	if (!div || div > 256 || abs((long)(rate / div) - 12288000) > 122880)
-		return dev_err_probe(dev, -EINVAL, "unsupported PLL0 rate %lu\n", rate);
-
-	writel(FIELD_PREP(CLKGEN_DIV, div - 1), spdif->clkgen + CLKGEN_SOURCE);
-	writel(CLKGEN_RUN, spdif->clkgen + CLKGEN_ENABLE);
-	ret = devm_add_action_or_reset(dev, nx_spdif_disable, spdif);
-	if (ret)
-		return ret;
+	spdif->mclk = devm_clk_get_optional(dev, "mclk");
+	if (IS_ERR(spdif->mclk))
+		return dev_err_probe(dev, PTR_ERR(spdif->mclk), "MCLK unavailable\n");
+	if (!spdif->mclk) {
+		ret = nx_spdif_legacy_clock(pdev, spdif);
+		if (ret)
+			return ret;
+	}
 
 	spdif->tx.addr = res->start + SPDIF_DATA;
 	spdif->tx.addr_width = DMA_SLAVE_BUSWIDTH_2_BYTES;

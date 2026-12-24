@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* KING6818 WM8960 and I2S0. S5P6818 manual chapters 5 and 28. */
+#include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -98,7 +99,8 @@ static void king_cleanup(void *data)
 	struct king_audio *a = data;
 
 	writel(0, a->i2s + CON);
-	writel(0, a->clk);
+	if (a->clk)
+		writel(0, a->clk);
 }
 
 static int king_probe(struct platform_device *pdev)
@@ -107,6 +109,7 @@ static int king_probe(struct platform_device *pdev)
 	struct king_audio *a;
 	struct resource *res;
 	struct reset_control *rst;
+	struct clk *mclk;
 	int ret;
 
 	rst = devm_reset_control_get_exclusive(dev, NULL);
@@ -121,20 +124,23 @@ static int king_probe(struct platform_device *pdev)
 	a->i2s = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(a->i2s))
 		return PTR_ERR(a->i2s);
-	a->clk = devm_platform_ioremap_resource(pdev, 1);
-	if (IS_ERR(a->clk))
-		return PTR_ERR(a->clk);
-	/*
-	 * Like the vendor kernel, use the SoC as clock provider. Source
-	 * MCLK, BCLK and LRCLK from the same fixed PLL0, not CPU PLL1.
-	 * 800 MHz / 65 / 256 gives about 48077 frames/s.
-	 */
-	writel(64 << 5, a->clk + 4);
-	writel(7 << 2, a->clk + 12);
-	writel(BIT(2), a->clk);
+	/* The WM8960 needs MCLK even before the first PCM open. */
+	mclk = devm_clk_get_optional_enabled(dev, "mclk");
+	if (IS_ERR(mclk))
+		return dev_err_probe(dev, PTR_ERR(mclk), "MCLK unavailable\n");
+	if (!mclk) {
+		/* Legacy DTs embed CLKGEN15 in the I2S node. */
+		a->clk = devm_platform_ioremap_resource(pdev, 1);
+		if (IS_ERR(a->clk))
+			return PTR_ERR(a->clk);
+		writel(64 << 5, a->clk + 4);
+		writel(7 << 2, a->clk + 12);
+		writel(BIT(2), a->clk);
+	}
 	ret = reset_control_deassert(rst);
 	if (ret) {
-		writel(0, a->clk);
+		if (a->clk)
+			writel(0, a->clk);
 		return ret;
 	}
 	udelay(10);
