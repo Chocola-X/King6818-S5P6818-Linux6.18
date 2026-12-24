@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/nexell,s5p6818-coda960.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Nexell S5P6818 Chips&Media CODA960 video codec
+
+maintainers:
+  - Chocola-X <chocola@nekopara.uk>
+
+description: |
+  The S5P6818 integration uses an AXI expander, two asynchronous bridges
+  and separate core, AXI and APB resets. The dedicated clock gate is
+  outside the BIT processor register range. The ALIVE GPIO controller
+  owns the write gate for the power island registers.
+
+properties:
+  compatible:
+    const: nexell,s5p6818-coda960
+  reg:
+    items:
+      - description: BIT processor, GDI and JPEG registers
+      - description: CODA clock enable register
+  reg-names:
+    items:
+      - const: vpu
+      - const: clkenb
+  clocks:
+    maxItems: 2
+  clock-names:
+    items:
+      - const: per
+      - const: ahb
+  interrupts:
+    maxItems: 2
+  interrupt-names:
+    items:
+      - const: bit
+      - const: jpeg
+  resets:
+    maxItems: 3
+  reset-names:
+    items:
+      - const: core
+      - const: axi
+      - const: apb
+  nexell,pmu:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: ALIVE controller providing the gated power switch register map.
+  nexell,async-req:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: TIEOFF word 69 with the two CODA AXI requests.
+  nexell,async-ack:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: TIEOFF word 131 with the AXI acknowledgements.
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - clocks
+  - clock-names
+  - interrupts
+  - interrupt-names
+  - resets
+  - reset-names
+  - nexell,pmu
+  - nexell,async-req
+  - nexell,async-ack
+
+additionalProperties: false
