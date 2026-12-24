@@ -14,6 +14,7 @@ properties:
     const: nexell,s5p6818-spdif-tx
 
   reg:
+    minItems: 1
     items:
       - description: SPDIF transmitter
       - description: Dedicated CLKGEN11 divider and enable registers
@@ -22,7 +23,7 @@ properties:
     maxItems: 1
 
   clock-names:
-    const: pll0
+    enum: [pll0, mclk]
 
   resets:
     maxItems: 1
