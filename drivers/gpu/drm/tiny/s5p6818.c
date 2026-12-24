@@ -8,6 +8,7 @@
 #include <linux/aperture.h>
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/devm-helpers.h>
 #include <linux/dma-mapping.h>
 #include <linux/hdmi.h>
 #include <linux/i2c.h>
@@ -93,6 +94,9 @@
 #define SPDIF_OP		0x04
 #define SPDIF_CHECK		BIT(0)
 #define SPDIF_RUN		BIT(1)
+#define SPDIF_STATUS		0x0c
+#define SPDIF_BAD_SIGNAL	(BIT(2) | BIT(0))
+#define SPDIF_RECOVERED		BIT(1)
 #define SPDIF_CFG1		0x10
 #define SPDIF_CFG_PCM		(BIT(6) | GENMASK(4, 0))
 #define SPDIF_CFG2		0x14
@@ -129,6 +133,8 @@ struct nx_display {
 	void __iomem *spdif;
 	void __iomem *audio_clk;
 	struct mutex link_lock;
+	struct delayed_work audio_work;
+	bool audio_locked;
 	bool audio_active;
 	bool audio_allowed;
 	u32 saved_clk;
@@ -417,7 +423,8 @@ static void nx_audio_enable(struct nx_display *nx, bool on)
 	if (!nx->spdif)
 		return;
 
-	if (on && nx->audio_active && nx->audio_allowed) {
+	if (on && nx->audio_locked && nx->audio_allowed) {
+		writel(SPDIF_CHECK | SPDIF_RUN, nx->spdif + SPDIF_OP);
 		writel(HDMI_EVERY_VSYNC, nx->hdmi + HDMI_AUI_CON);
 		writel(HDMI_ACR_MEASURED, nx->hdmi + HDMI_ACR_CON);
 		writel(ctrl | HDMI_ASP, nx->hdmi + HDMI_CTRL);
@@ -425,7 +432,45 @@ static void nx_audio_enable(struct nx_display *nx, bool on)
 		writel(ctrl & ~HDMI_ASP, nx->hdmi + HDMI_CTRL);
 		writel(0, nx->hdmi + HDMI_AUI_CON);
 		writel(0, nx->hdmi + HDMI_ACR_CON);
+		if (nx->audio_active)
+			writel(SPDIF_CHECK, nx->spdif + SPDIF_OP);
 	}
+}
+
+/*
+ * ALSA prepare can precede the start of DMA by an arbitrary interval.
+ * The receiver needs a complete channel status block before it can
+ * forward PCM to the HDMI packetizer (S5P6818 manual 39.5.1.4.2).
+ */
+static void nx_audio_lock_work(struct work_struct *work)
+{
+	struct nx_display *nx = container_of(to_delayed_work(work), struct nx_display,
+					     audio_work);
+	u32 status;
+
+	mutex_lock(&nx->link_lock);
+	if (!nx->audio_active || nx->audio_locked)
+		goto out;
+
+	status = readl(nx->spdif + SPDIF_STATUS);
+	if (status & SPDIF_RECOVERED) {
+		/*
+		 * Signal and preamble errors are undefined before the first
+		 * block. If latched, require a fresh clean block before use.
+		 * Leave all errors after enabling the packetizer observable.
+		 */
+		if (!(status & SPDIF_BAD_SIGNAL)) {
+			nx->audio_locked = true;
+			nx_audio_enable(nx, readl(nx->hdmi + HDMI_CTRL) & HDMI_ENABLE);
+			goto out;
+		}
+
+		writel(SPDIF_BAD_SIGNAL | SPDIF_RECOVERED, nx->spdif + SPDIF_STATUS);
+	}
+
+	schedule_delayed_work(&nx->audio_work, msecs_to_jiffies(10));
+out:
+	mutex_unlock(&nx->link_lock);
 }
 
 static int nx_audio_prepare(struct device *dev, void *data,
@@ -452,15 +497,14 @@ static int nx_audio_prepare(struct device *dev, void *data,
 	nx_audio_enable(nx, false);
 	if (!nx->audio_active)
 		nx->saved_clk = readl(nx->audio_clk + AUDIO_CLK_SOURCE);
-	/* PLL0 / 8 = 100 MHz. Keep the shared MIPI clock gate enabled. */
-	writel(FIELD_PREP(AUDIO_CLK_DIV, 7), nx->audio_clk + AUDIO_CLK_SOURCE);
+	/* PLL0 / 26 is ten times the IEC 60958 bit rate (PLL0 / 65 / 4). */
+	writel(FIELD_PREP(AUDIO_CLK_DIV, 25), nx->audio_clk + AUDIO_CLK_SOURCE);
 	writel(0, nx->spdif + SPDIF_OP);
 	writel(0, nx->spdif + SPDIF_CLK);
 	writel(1, nx->mux + MUX_CLK);
 	/* Two-sample filter, manual PCM framing, UVCP, 32-bit alignment. */
 	writel(SPDIF_CFG_PCM, nx->spdif + SPDIF_CFG1);
-	/* 25 MHz recovery clock, just over 8 samples per IEC 60958 bit. */
-	writel(3, nx->spdif + SPDIF_CFG2);
+	writel(0, nx->spdif + SPDIF_CFG2);
 	writel(SPDIF_WORD_24, nx->spdif + SPDIF_USER1);
 	writel(0, nx->spdif + SPDIF_USER2);
 	writel(0, nx->spdif + SPDIF_USER3);
@@ -470,7 +514,6 @@ static int nx_audio_prepare(struct device *dev, void *data,
 	writel(3, nx->mux + MUX_CUV);
 	writel(1, nx->spdif + SPDIF_CLK);
 	writel(SPDIF_CHECK, nx->spdif + SPDIF_OP);
-	writel(SPDIF_CHECK | SPDIF_RUN, nx->spdif + SPDIF_OP);
 
 	/* HDMI 48 kHz clock regeneration, N = 6144 and automatic CTS. */
 	nx_hdmi_pair(nx, HDMI_ACR_N, 6144);
@@ -479,7 +522,8 @@ static int nx_audio_prepare(struct device *dev, void *data,
 		writel(buf[i], nx->hdmi + HDMI_AUI_HEADER + 4 * i);
 
 	nx->audio_active = true;
-	nx_audio_enable(nx, readl(nx->hdmi + HDMI_CTRL) & HDMI_ENABLE);
+	nx->audio_locked = false;
+	mod_delayed_work(system_wq, &nx->audio_work, msecs_to_jiffies(5));
 	mutex_unlock(&nx->link_lock);
 	return 0;
 }
@@ -497,8 +541,10 @@ static void nx_audio_shutdown(struct device *dev, void *data)
 		writel(0, nx->mux + MUX_CLK);
 		writel(nx->saved_clk, nx->audio_clk + AUDIO_CLK_SOURCE);
 		nx->audio_active = false;
+		nx->audio_locked = false;
 	}
 	mutex_unlock(&nx->link_lock);
+	cancel_delayed_work_sync(&nx->audio_work);
 }
 
 static const struct hdmi_codec_ops nx_audio_ops = {
@@ -521,6 +567,7 @@ static int nx_register_codec(struct platform_device *pdev, struct nx_display *nx
 	};
 	struct device *dev = &pdev->dev;
 	struct platform_device *child;
+	int ret;
 
 	if (!IS_ENABLED(CONFIG_SND_SOC_HDMI_CODEC) ||
 	    !device_property_present(dev, "#sound-dai-cells"))
@@ -535,6 +582,10 @@ static int nx_register_codec(struct platform_device *pdev, struct nx_display *nx
 	nx->spdif = devm_platform_ioremap_resource_byname(pdev, "spdif-in");
 	if (IS_ERR(nx->spdif))
 		return PTR_ERR(nx->spdif);
+
+	ret = devm_delayed_work_autocancel(dev, &nx->audio_work, nx_audio_lock_work);
+	if (ret)
+		return ret;
 
 	child = platform_device_register_data(dev, HDMI_CODEC_DRV_NAME,
 					      PLATFORM_DEVID_AUTO, &codec, sizeof(codec));
