@@ -222,7 +222,7 @@ config DRM_S5P6818
 	depends on ARCH_NEXELL || COMPILE_TEST
 	select APERTURE_HELPERS
 	select DRM_CLIENT_SELECTION
-	select DRM_GEM_SHMEM_HELPER
+	select DRM_GEM_DMA_HELPER
 	select DRM_KMS_HELPER
 	help
 	  Take over an active S5P6818 MLC0 RGB1 to HDMI pipeline from

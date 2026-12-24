@@ -3,11 +3,11 @@
  * Nexell S5P6818 MLC0 RGB1 -> DPC0 -> HDMI.
  *
  * Firmware establishes the routing, clocks and progressive RGB pipeline.
- * Keep its scanout allocation and copy damage from GEM shadow buffers.
- * This avoids changing the memory controller or resetting display top.
+ * Scan out contiguous GEM buffers and return to firmware memory on disable.
  */
 #include <linux/aperture.h>
 #include <linux/clk.h>
+#include <linux/dma-mapping.h>
 #include <linux/i2c.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
@@ -16,17 +16,16 @@
 
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic_helper.h>
-#include <drm/drm_damage_helper.h>
+#include <drm/drm_atomic.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_edid.h>
 #include <drm/drm_fb_helper.h>
-#include <drm/drm_fbdev_shmem.h>
-#include <drm/drm_format_helper.h>
+#include <drm/drm_fbdev_dma.h>
+#include <drm/drm_fb_dma_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
-#include <drm/drm_gem_atomic_helper.h>
 #include <drm/drm_gem_framebuffer_helper.h>
-#include <drm/drm_gem_shmem_helper.h>
+#include <drm/drm_gem_dma_helper.h>
 #include <drm/drm_managed.h>
 #include <drm/drm_modeset_helper_vtables.h>
 #include <drm/drm_probe_helper.h>
@@ -74,11 +73,6 @@
 #define VIC_720P60		4
 #define VIC_1080P60		16
 
-static bool full_refresh;
-module_param(full_refresh, bool, 0644);
-MODULE_PARM_DESC(full_refresh,
-		 "Copy the entire visible source on each plane update for diagnostics");
-
 static bool fallback_1080p;
 module_param(fallback_1080p, bool, 0444);
 MODULE_PARM_DESC(fallback_1080p,
@@ -93,7 +87,7 @@ struct nx_display {
 	void __iomem *sync;
 	void __iomem *hdmi;
 	void __iomem *phy;
-	void __iomem *scanout;
+	u32 firmware_addr;
 	unsigned int width;
 	bool can_switch;
 };
@@ -302,6 +296,28 @@ static void nx_link_enable(struct nx_display *nx, bool enable)
 	writel(enable ? ctrl | HDMI_ENABLE : ctrl & ~HDMI_ENABLE, nx->hdmi + HDMI_CTRL);
 }
 
+/* RGB1 applies address and stride together at the next vertical blank. */
+static void nx_scanout(struct nx_display *nx, struct drm_plane_state *state)
+{
+	u32 addr = nx->firmware_addr, pitch = nx->width * 4;
+	u32 ctrl;
+
+	if (state && state->fb) {
+		addr = drm_fb_dma_get_gem_addr(state->fb, state, 0);
+		pitch = state->fb->pitches[0];
+	}
+
+	writel(pitch, nx->mlc + RGB1_VSTRIDE);
+	writel(addr, nx->mlc + RGB1_ADDR);
+	ctrl = readl(nx->mlc + RGB1_CTRL);
+	writel(ctrl | RGB_DIRTY, nx->mlc + RGB1_CTRL);
+
+	/* Keep the old GEM object pinned until the hardware has switched. */
+	if (readl_poll_timeout(nx->mlc + RGB1_CTRL, ctrl, !(ctrl & RGB_DIRTY),
+			       500, 100000))
+		drm_err_ratelimited(&nx->drm, "RGB1 latch timeout\n");
+}
+
 static void nx_enable(struct drm_simple_display_pipe *pipe,
 		      struct drm_crtc_state *crtc_state, struct drm_plane_state *plane_state)
 {
@@ -333,6 +349,7 @@ static void nx_enable(struct drm_simple_display_pipe *pipe,
 		ctrl = readl(nx->dpc + DPC_CTRL) & ~DPC_IRQ_PENDING;
 		writel(ctrl | DPC_ENABLE, nx->dpc + DPC_CTRL);
 	}
+	nx_scanout(nx, plane_state);
 	nx_link_enable(nx, true);
 	drm_dev_exit(idx);
 }
@@ -344,33 +361,19 @@ static void nx_disable(struct drm_simple_display_pipe *pipe)
 	if (!drm_dev_enter(pipe->crtc.dev, &idx))
 		return;
 	nx_link_enable(to_nx(pipe->crtc.dev), false);
+	nx_scanout(to_nx(pipe->crtc.dev), NULL);
 	drm_dev_exit(idx);
 }
 
 static int nx_check(struct drm_simple_display_pipe *pipe, struct drm_plane_state *state,
 		    struct drm_crtc_state *crtc)
 {
-	/* Damage clips are rounded outwards. Only accept whole source pixels. */
-	if ((state->src.x1 | state->src.x2 | state->src.y1 | state->src.y2) & 0xffff)
+	/* RGB1 addresses whole, word-aligned XRGB pixels. */
+	if ((state->fb->offsets[0] | state->fb->pitches[0]) & 3)
 		return -EINVAL;
 
-	return 0;
-}
-
-static int nx_begin_access(struct drm_simple_display_pipe *pipe,
-			   struct drm_plane_state *state)
-{
-	int ret;
-
-	ret = drm_gem_simple_kms_begin_shadow_fb_access(pipe, state);
-	if (ret)
-		return ret;
-
-	/* drm_fb_memcpy() needs CPU-addressable source memory. */
-	if (state->fb && to_drm_shadow_plane_state(state)->data[0].is_iomem) {
-		drm_gem_simple_kms_end_shadow_fb_access(pipe, state);
-		return -EOPNOTSUPP;
-	}
+	if ((state->src.x1 | state->src.x2 | state->src.y1 | state->src.y2) & 0xffff)
+		return -EINVAL;
 
 	return 0;
 }
@@ -379,34 +382,15 @@ static void nx_update(struct drm_simple_display_pipe *pipe, struct drm_plane_sta
 {
 	struct drm_plane_state *state = pipe->plane.state;
 	struct nx_display *nx = to_nx(pipe->crtc.dev);
-	struct drm_shadow_plane_state *shadow = to_drm_shadow_plane_state(state);
-	struct drm_framebuffer *fb = state->fb;
-	struct iosys_map dst = IOSYS_MAP_INIT_VADDR_IOMEM(nx->scanout);
-	struct drm_rect clip;
-	unsigned int pitch;
 	int idx;
 
-	if (!fb)
-		return;
-
-	/* fbdev can use a 1080p backing store even when scanning out 720p. */
-	if (READ_ONCE(full_refresh))
-		drm_rect_fp_to_int(&clip, &state->src);
-	else if (!drm_atomic_helper_damage_merged(old, state, &clip))
+	if (!state->visible || drm_atomic_crtc_needs_modeset(pipe->crtc.state))
 		return;
 
 	if (!drm_dev_enter(&nx->drm, &idx))
 		return;
 
-	pitch = drm_rect_width(&state->dst) * 4;
-	if (!drm_gem_fb_begin_cpu_access(fb, DMA_FROM_DEVICE)) {
-		iosys_map_incr(&dst, (clip.y1 - (state->src.y1 >> 16)) * pitch +
-				     (clip.x1 - (state->src.x1 >> 16)) * 4);
-		drm_fb_memcpy(&dst, &pitch, shadow->data, fb, &clip);
-		drm_gem_fb_end_cpu_access(fb, DMA_FROM_DEVICE);
-	} else {
-		dev_warn_ratelimited(nx->drm.dev, "cannot access shadow buffer\n");
-	}
+	nx_scanout(nx, state);
 	drm_dev_exit(idx);
 }
 
@@ -416,15 +400,10 @@ static const struct drm_simple_display_pipe_funcs nx_pipe_funcs = {
 	.disable = nx_disable,
 	.check = nx_check,
 	.update = nx_update,
-	.begin_fb_access = nx_begin_access,
-	.end_fb_access = drm_gem_simple_kms_end_shadow_fb_access,
-	.reset_plane = drm_gem_simple_kms_reset_shadow_plane,
-	.duplicate_plane_state = drm_gem_simple_kms_duplicate_shadow_plane_state,
-	.destroy_plane_state = drm_gem_simple_kms_destroy_shadow_plane_state,
 };
 
 static const struct drm_mode_config_funcs nx_mode_funcs = {
-	.fb_create = drm_gem_fb_create_with_dirty,
+	.fb_create = drm_gem_fb_create,
 	.atomic_check = drm_atomic_helper_check,
 	.atomic_commit = drm_atomic_helper_commit,
 };
@@ -441,16 +420,16 @@ static int nx_fbdev_probe(struct drm_fb_helper *helper,
 	sizes->surface_width = helper->dev->mode_config.max_width;
 	sizes->surface_height = helper->dev->mode_config.max_height;
 
-	return drm_fbdev_shmem_driver_fbdev_probe(helper, sizes);
+	return drm_fbdev_dma_driver_fbdev_probe(helper, sizes);
 }
 #endif
 
-DEFINE_DRM_GEM_FOPS(nx_fops);
+DEFINE_DRM_GEM_DMA_FOPS(nx_fops);
 
 static const struct drm_driver nx_driver = {
 	.driver_features = DRIVER_GEM | DRIVER_MODESET | DRIVER_ATOMIC,
 	.fops = &nx_fops,
-	DRM_GEM_SHMEM_DRIVER_OPS,
+	DRM_GEM_DMA_DRIVER_OPS,
 #ifdef CONFIG_DRM_FBDEV_EMULATION
 	.fbdev_probe = nx_fbdev_probe,
 #endif
@@ -476,6 +455,10 @@ static int nx_probe(struct platform_device *pdev)
 	struct drm_device *drm;
 	struct resource res, *dpc;
 	int ret;
+
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+	if (ret)
+		return ret;
 
 	nx = devm_drm_dev_alloc(dev, &nx_driver, struct nx_display, drm);
 	if (IS_ERR(nx))
@@ -554,12 +537,9 @@ static int nx_probe(struct platform_device *pdev)
 					   ARRAY_SIZE(formats), NULL, connector);
 	if (ret)
 		return ret;
-	drm_plane_enable_fb_damage_clips(&nx->pipe.plane);
 	drm_mode_config_reset(drm);
 
-	nx->scanout = devm_ioremap_wc(dev, res.start, resource_size(&res));
-	if (!nx->scanout)
-		return -ENOMEM;
+	nx->firmware_addr = res.start;
 	ret = aperture_remove_conflicting_devices(res.start, resource_size(&res),
 						  nx_driver.name);
 	if (ret)
@@ -583,6 +563,8 @@ static void nx_remove(struct platform_device *pdev)
 	drm_kms_helper_poll_fini(&nx->drm);
 	drm_dev_unplug(&nx->drm);
 	drm_atomic_helper_shutdown(&nx->drm);
+	/* Unplug prevents the normal disable callback entering the device. */
+	nx_scanout(nx, NULL);
 }
 
 static void nx_shutdown(struct platform_device *pdev)
