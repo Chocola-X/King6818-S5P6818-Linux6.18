@@ -47,6 +47,10 @@
 	clocks = <&clkpwr S5P6818_PCLK>;
 };
 
+&{/soc/rtc@c0010c00} {
+	wakeup-source;
+};
+
 &{/soc/watchdog@c0019000} {
 	clocks = <&clkpwr S5P6818_PCLK>;
 };

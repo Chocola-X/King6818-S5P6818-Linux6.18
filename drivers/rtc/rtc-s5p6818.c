@@ -5,6 +5,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeirq.h>
 #include <linux/rtc.h>
 
 #define CNT_SET		0x00
@@ -137,6 +138,16 @@ static int nx_probe(struct platform_device *pdev)
 	ret = devm_request_irq(dev, irq, nx_irq, 0, dev_name(dev), nx);
 	if (ret)
 		return ret;
+
+	if (device_property_read_bool(dev, "wakeup-source")) {
+		ret = devm_device_init_wakeup(dev);
+		if (ret)
+			return ret;
+		ret = devm_pm_set_wake_irq(dev, irq);
+		if (ret)
+			return dev_err_probe(dev, ret, "cannot set alarm wake IRQ\n");
+	}
+
 	return devm_rtc_register_device(nx->rtc);
 }
 
