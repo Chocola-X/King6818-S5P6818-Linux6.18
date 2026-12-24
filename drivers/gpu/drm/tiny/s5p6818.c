@@ -8,6 +8,7 @@
 #include <linux/aperture.h>
 #include <linux/clk.h>
 #include <linux/dma-mapping.h>
+#include <linux/hdmi.h>
 #include <linux/i2c.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
@@ -57,6 +58,12 @@
 #define HDMI_HPD		0x0c
 #define HDMI_PHY_STATUS		0x20
 #define HDMI_CTRL		0x10000
+#define HDMI_MODE_SEL		0x10040
+#define HDMI_MODE_HDMI		BIT(1)
+#define HDMI_MODE_DVI		BIT(0)
+#define HDMI_AVI_CON		0x10700
+#define HDMI_AVI_HEADER		0x10710
+#define HDMI_EVERY_VSYNC	BIT(1)
 #define HDMI_ENABLE		BIT(0)
 #define HDMI_HBLANK		0x100a0
 #define HDMI_V2BLANK		0x100b0
@@ -89,6 +96,8 @@ struct nx_display {
 	void __iomem *phy;
 	u32 firmware_addr;
 	unsigned int width;
+	u32 pixel_clock;
+	u8 vic;
 	bool can_switch;
 };
 
@@ -97,15 +106,37 @@ static inline struct nx_display *to_nx(struct drm_device *drm)
 	return container_of(drm, struct nx_display, drm);
 }
 
+/* CTA progressive timings with documented S5P6818 PHY presets. */
+static const struct {
+	u8 vic;
+	u32 clock;
+} nx_modes[] = {
+	{ VIC_720P60, 74250 }, { VIC_1080P60, 148500 },
+	{ 2, 27000 },	/* 480p59.94 */
+	{ 17, 27000 },	/* 576p50 */
+	{ 19, 74250 },	/* 720p50 */
+	{ 31, 148500 },	/* 1080p50 */
+	{ 32, 74250 },	/* 1080p24 */
+	{ 33, 74250 },	/* 1080p25 */
+	{ 34, 74250 },	/* 1080p30 */
+};
+
 static bool nx_supported(struct nx_display *nx, const struct drm_display_mode *m)
 {
 	u8 vic = drm_match_cea_mode(m);
+	int i;
 
-	if (!nx->can_switch && m->hdisplay != nx->width)
+	/* The SD 16:9 variants differ only in their AVI aspect ratio. */
+	if (vic == 3 || vic == 18)
+		vic--;
+	if (!nx->can_switch && vic != nx->vic)
 		return false;
 
-	return (vic == VIC_720P60 && m->clock == 74250) ||
-	       (vic == VIC_1080P60 && m->clock == 148500);
+	for (i = 0; i < ARRAY_SIZE(nx_modes); i++)
+		if (vic == nx_modes[i].vic && m->clock == nx_modes[i].clock)
+			return true;
+
+	return false;
 }
 
 static enum drm_mode_status nx_mode_valid(struct drm_simple_display_pipe *pipe,
@@ -149,7 +180,7 @@ static int nx_get_modes(struct drm_connector *connector)
 	struct drm_display_mode *mode;
 	const struct drm_edid *edid;
 	bool missing, prefer_1080p;
-	int count, idx;
+	int count, idx, i;
 
 	if (!drm_dev_enter(connector->dev, &idx))
 		return -ENODEV;
@@ -175,6 +206,8 @@ static int nx_get_modes(struct drm_connector *connector)
 	count += nx_add_fallback(connector, VIC_720P60, !prefer_1080p);
 	if (missing) {
 		count += nx_add_fallback(connector, VIC_1080P60, prefer_1080p);
+		for (i = 2; i < ARRAY_SIZE(nx_modes); i++)
+			count += nx_add_fallback(connector, nx_modes[i].vic, false);
 		drm_dbg_kms(connector->dev, "No EDID, fallback preference %up60\n",
 			    prefer_1080p ? 1080 : 720);
 	}
@@ -202,9 +235,9 @@ static void nx_phy_write(struct nx_display *nx, unsigned int reg, u8 val)
 	writel(val, nx->phy + reg);
 }
 
-static int nx_set_phy(struct nx_display *nx, unsigned int width)
+static int nx_set_phy(struct nx_display *nx, u32 clock)
 {
-	/* Nexell 74.25 and 148.5 MHz PHY presets, registers 0x04..0x78. */
+	/* Nexell 74.25, 148.5 and 27 MHz PHY presets, registers 0x04..0x78. */
 	static const u8 presets[][30] = {
 		{
 			0xd1, 0x1f, 0x10, 0x40, 0x40, 0xf8, 0xc8, 0x81,
@@ -216,11 +249,30 @@ static int nx_set_phy(struct nx_display *nx, unsigned int width)
 			0xe8, 0xba, 0xd8, 0x45, 0xa0, 0xac, 0x80, 0x0a,
 			0x80, 0x09, 0x84, 0x05, 0x22, 0x24, 0x86, 0x54,
 			0x4b, 0x25, 0x03, 0x00, 0x00, 0x01,
+		}, {
+			0xd1, 0x22, 0x51, 0x40, 0x08, 0xfc, 0xe0, 0x98,
+			0xe8, 0xcb, 0xd8, 0x45, 0xa0, 0xac, 0x80, 0x06,
+			0x80, 0x09, 0x84, 0x05, 0x22, 0x24, 0x86, 0x54,
+			0xe4, 0x24, 0x00, 0x00, 0x00, 0x01,
 		},
 	};
-	const u8 *preset = presets[width == 1920];
+	const u8 *preset;
 	u32 val;
 	int i;
+
+	switch (clock) {
+	case 74250:
+		preset = presets[0];
+		break;
+	case 148500:
+		preset = presets[1];
+		break;
+	case 27000:
+		preset = presets[2];
+		break;
+	default:
+		return -EINVAL;
+	}
 
 	nx_phy_write(nx, 0x7c, 0);
 	nx_phy_write(nx, 0x04, 0);
@@ -272,8 +324,8 @@ static void nx_set_timings(struct nx_display *nx, const struct drm_display_mode 
 	nx_hdmi_pair(nx, HDMI_HSYNC_END, m->hsync_end - w - 2);
 	nx_hdmi_pair(nx, HDMI_VSYNC_START, m->vsync_start - h);
 	nx_hdmi_pair(nx, HDMI_VSYNC_END, m->vsync_end - h);
-	writel(w == 1280, nx->hdmi + HDMI_HPOL);
-	writel(w == 1280, nx->hdmi + HDMI_VPOL);
+	writel(!!(m->flags & DRM_MODE_FLAG_NHSYNC), nx->hdmi + HDMI_HPOL);
+	writel(!!(m->flags & DRM_MODE_FLAG_NVSYNC), nx->hdmi + HDMI_VPOL);
 
 	writel(vs + h - 1, nx->sync);
 	writel(hs, nx->sync + 4);
@@ -287,6 +339,34 @@ static void nx_set_timings(struct nx_display *nx, const struct drm_display_mode 
 	writel(readl(nx->mlc + RGB1_CTRL) | RGB_DIRTY, nx->mlc + RGB1_CTRL);
 	writel(readl(nx->mlc + MLC_CTRL) | MLC_TOP_DIRTY, nx->mlc + MLC_CTRL);
 	nx->width = w;
+	nx->vic = drm_match_cea_mode(m);
+	nx->pixel_clock = m->clock;
+}
+
+static void nx_set_avi(struct nx_display *nx, const struct drm_display_mode *mode)
+{
+	struct drm_connector *connector = &nx->connector;
+	struct hdmi_avi_infoframe frame;
+	u8 buf[HDMI_INFOFRAME_SIZE(AVI)];
+	int len, i;
+
+	writel(0, nx->hdmi + HDMI_AVI_CON);
+	if (!connector->display_info.is_hdmi && connector->edid_blob_ptr) {
+		writel(HDMI_MODE_DVI, nx->hdmi + HDMI_MODE_SEL);
+		return;
+	}
+
+	writel(HDMI_MODE_HDMI, nx->hdmi + HDMI_MODE_SEL);
+	if (drm_hdmi_avi_infoframe_from_display_mode(&frame, connector, mode))
+		return;
+
+	len = hdmi_avi_infoframe_pack(&frame, buf, sizeof(buf));
+	if (len < 0)
+		return;
+
+	for (i = 0; i < len; i++)
+		writel(buf[i], nx->hdmi + HDMI_AVI_HEADER + 4 * i);
+	writel(HDMI_EVERY_VSYNC, nx->hdmi + HDMI_AVI_CON);
 }
 
 static void nx_link_enable(struct nx_display *nx, bool enable)
@@ -329,18 +409,19 @@ static void nx_enable(struct drm_simple_display_pipe *pipe,
 	if (!drm_dev_enter(&nx->drm, &idx))
 		return;
 
-	if (nx->width != m->hdisplay || !(readl(nx->hdmi + HDMI_PHY_STATUS) & BIT(0))) {
+	if (nx->vic != drm_match_cea_mode(m) ||
+	    !(readl(nx->hdmi + HDMI_PHY_STATUS) & BIT(0))) {
 		nx_link_enable(nx, false);
 		ctrl = readl(nx->dpc + DPC_CTRL) & ~DPC_IRQ_PENDING;
 		writel(ctrl & ~DPC_ENABLE, nx->dpc + DPC_CTRL);
-		if (!nx_set_phy(nx, m->hdisplay)) {
+		if (!nx_set_phy(nx, m->clock)) {
 			nx_set_timings(nx, m);
 			/* DPC0 reads back shadow values until explicitly latched. */
 			if (nx->can_switch)
 				writel(DPC_REGFLUSH, nx->dpc + DPC_DATAFLUSH);
 		} else {
 			drm_err(&nx->drm, "PHY timeout, restoring previous clock\n");
-			if (nx_set_phy(nx, nx->width)) {
+			if (nx_set_phy(nx, nx->pixel_clock)) {
 				drm_err(&nx->drm, "PHY recovery failed\n");
 				drm_dev_exit(idx);
 				return;
@@ -349,6 +430,12 @@ static void nx_enable(struct drm_simple_display_pipe *pipe,
 		ctrl = readl(nx->dpc + DPC_CTRL) & ~DPC_IRQ_PENDING;
 		writel(ctrl | DPC_ENABLE, nx->dpc + DPC_CTRL);
 	}
+	/* A recovered old timing must not fetch a smaller new framebuffer. */
+	if (nx->vic != drm_match_cea_mode(m)) {
+		drm_dev_exit(idx);
+		return;
+	}
+	nx_set_avi(nx, m);
 	nx_scanout(nx, plane_state);
 	nx_link_enable(nx, true);
 	drm_dev_exit(idx);
@@ -513,10 +600,20 @@ static int nx_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -ENODEV, "no live firmware HDMI pipeline\n");
 
 	nx->width = readl(nx->mlc + RGB1_X) + 1;
-	if ((nx->width != 1280 && nx->width != 1920) ||
+	if ((nx->width != 1280 && nx->width != 1920 && nx->width != 720) ||
 	    readl(nx->mlc + RGB1_VSTRIDE) != nx->width * 4 ||
 	    (readl(nx->mlc + RGB1_CTRL) >> 16) != 0x0653)
 		return -EINVAL;
+
+	/* A rebind can inherit a different refresh rate at the same width. */
+	if (!nx->can_switch)
+		nx->vic = nx->width == 1920 ? VIC_1080P60 : VIC_720P60;
+	if (nx->width == 720)
+		nx->pixel_clock = 27000;
+	else if (nx->width == 1920 && !(readl(nx->phy + 0x0c) & BIT(4)))
+		nx->pixel_clock = 148500;
+	else
+		nx->pixel_clock = 74250;
 
 	ret = drmm_mode_config_init(drm);
 	if (ret)
