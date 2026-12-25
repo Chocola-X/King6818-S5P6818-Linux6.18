@@ -673,8 +673,10 @@ static int nx_video_check(struct drm_plane *plane, struct drm_atomic_state *atom
 	unsigned int i;
 	int ret;
 
-	if (!s->crtc)
+	if (!s->crtc) {
+		s->visible = false;
 		return 0;
+	}
 
 	crtc = drm_atomic_get_new_crtc_state(atomic, s->crtc);
 	ret = drm_atomic_helper_check_plane_state(s, crtc, 1 << 14, 4 << 16,
@@ -756,7 +758,7 @@ static void nx_video_scanout(struct nx_display *nx, struct drm_plane_state *s)
 	struct drm_framebuffer *fb;
 	u32 ctrl;
 
-	if (!s || !s->visible) {
+	if (!s || !s->fb || !s->visible) {
 		nx_video_stop(nx);
 		return;
 	}
