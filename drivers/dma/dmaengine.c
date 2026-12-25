@@ -70,8 +70,23 @@ static struct dentry *rootdir;
 
 static void dmaengine_debug_register(struct dma_device *dma_dev)
 {
-	dma_dev->dbg_dev_root = debugfs_create_dir(dev_name(dma_dev->dev),
-						   rootdir);
+	const char *name = dev_name(dma_dev->dev);
+	char *unique = NULL;
+	struct dentry *dir;
+
+	/* PL08x registers separate memcpy and slave engines on one device. */
+	guard(mutex)(&dma_list_mutex);
+	dir = debugfs_lookup(name, rootdir);
+	if (dir) {
+		dput(dir);
+		unique = kasprintf(GFP_KERNEL, "%s-dma%d", name, dma_dev->dev_id);
+		if (!unique)
+			return;
+		name = unique;
+	}
+
+	dma_dev->dbg_dev_root = debugfs_create_dir(name, rootdir);
+	kfree(unique);
 	if (IS_ERR(dma_dev->dbg_dev_root))
 		dma_dev->dbg_dev_root = NULL;
 }
