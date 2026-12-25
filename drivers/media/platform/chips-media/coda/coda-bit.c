@@ -16,6 +16,7 @@
 #include <linux/ratelimit.h>
 #include <linux/reset.h>
 #include <linux/slab.h>
+#include <linux/unaligned.h>
 #include <linux/videodev2.h>
 
 #include <media/v4l2-common.h>
@@ -244,6 +245,7 @@ static u32 coda_buffer_parse_headers(struct coda_ctx *ctx,
 	u32 size = 0;
 
 	switch (ctx->codec->src_fourcc) {
+	case V4L2_PIX_FMT_MPEG1:
 	case V4L2_PIX_FMT_MPEG2:
 		size = coda_mpeg2_parse_headers(ctx, vaddr, payload);
 		break;
@@ -257,16 +259,45 @@ static u32 coda_buffer_parse_headers(struct coda_ctx *ctx,
 	return size;
 }
 
+#define CODA_IVF_HEADER_SIZE	32
+#define CODA_IVF_FRAME_SIZE	12
+
+/* V4L2 supplies raw VP8 frames. The Nexell BIT parser consumes IVF. */
+static int coda_queue_vp8_header(struct coda_ctx *ctx, u32 payload)
+{
+	struct coda_q_data *src = get_q_data(ctx, V4L2_BUF_TYPE_VIDEO_OUTPUT);
+	u8 header[CODA_IVF_HEADER_SIZE + CODA_IVF_FRAME_SIZE] = {};
+	u8 *start = header + CODA_IVF_HEADER_SIZE;
+	u32 rate = ctx->params.framerate;
+
+	if (!ctx->qsequence) {
+		start = header;
+		memcpy(header, "DKIF", 4);
+		put_unaligned_le16(CODA_IVF_HEADER_SIZE, header + 6);
+		memcpy(header + 8, "VP80", 4);
+		put_unaligned_le16(src->rect.width, header + 12);
+		put_unaligned_le16(src->rect.height, header + 14);
+		put_unaligned_le32(rate & CODA_FRATE_RES_MASK, header + 16);
+		put_unaligned_le32(1 + (rate >> CODA_FRATE_DIV_OFFSET), header + 20);
+	}
+	put_unaligned_le32(payload, header + CODA_IVF_HEADER_SIZE);
+
+	return coda_bitstream_queue(ctx, start, header + sizeof(header) - start);
+}
+
 static bool coda_bitstream_try_queue(struct coda_ctx *ctx,
 				     struct vb2_v4l2_buffer *src_buf)
 {
 	unsigned long payload = vb2_get_plane_payload(&src_buf->vb2_buf, 0);
 	u8 *vaddr = vb2_plane_vaddr(&src_buf->vb2_buf, 0);
+	unsigned int extra = 0;
 	int ret;
 	int i;
 
-	if (coda_get_bitstream_payload(ctx) + payload + 512 >=
-	    ctx->bitstream.size)
+	if (ctx->codec->src_fourcc == V4L2_PIX_FMT_VP8)
+		extra = CODA_IVF_FRAME_SIZE + (ctx->qsequence ? 0 : CODA_IVF_HEADER_SIZE);
+
+	if (coda_get_bitstream_payload(ctx) + payload + extra + 512 >= ctx->bitstream.size)
 		return false;
 
 	if (!vaddr) {
@@ -308,6 +339,9 @@ static bool coda_bitstream_try_queue(struct coda_ctx *ctx,
 		if (ctx->codec->src_fourcc == V4L2_PIX_FMT_H264)
 			coda_h264_bitstream_pad(ctx, 512 - payload);
 	}
+
+	if (extra && coda_queue_vp8_header(ctx, payload))
+		return false;
 
 	ret = coda_bitstream_queue(ctx, vaddr, payload);
 	if (ret < 0) {
@@ -492,6 +526,16 @@ static void coda_free_framebuffers(struct coda_ctx *ctx)
 	}
 }
 
+static bool coda_is_mp4_decoder(u32 fourcc)
+{
+	return fourcc == V4L2_PIX_FMT_MPEG4 || fourcc == V4L2_PIX_FMT_H263;
+}
+
+static bool coda_single_mvcol(u32 fourcc)
+{
+	return coda_is_mp4_decoder(fourcc) || fourcc == V4L2_PIX_FMT_VC1_ANNEX_G;
+}
+
 static int coda_alloc_framebuffers(struct coda_ctx *ctx,
 				   struct coda_q_data *q_data, u32 fourcc)
 {
@@ -523,7 +567,7 @@ static int coda_alloc_framebuffers(struct coda_ctx *ctx,
 		/* Add space for mvcol buffers */
 		if (dev->devtype->product != CODA_DX6 &&
 		    (ctx->codec->src_fourcc == V4L2_PIX_FMT_H264 ||
-		     (ctx->codec->src_fourcc == V4L2_PIX_FMT_MPEG4 && i == 0))) {
+		     (coda_single_mvcol(ctx->codec->src_fourcc) && i == 0))) {
 			if (dev->devtype->is_s5p6818) {
 				/* Nexell firmware needs 1/5 of a 32-aligned YUV420 frame. */
 				unsigned int pixels = ALIGN(q_data->rect.width, 32) *
@@ -588,11 +632,11 @@ static int coda_alloc_framebuffers(struct coda_ctx *ctx,
 		if (dev->devtype->product == CODA_DX6)
 			continue;
 
-		/* mvcol buffer for h.264 and mpeg4 */
+		/* Nexell stores the shared MV address in slot zero before word swapping. */
 		if (ctx->codec->src_fourcc == V4L2_PIX_FMT_H264)
 			coda_parabuf_write(ctx, 96 + i, mvcol);
-		if (ctx->codec->src_fourcc == V4L2_PIX_FMT_MPEG4 && i == 0)
-			coda_parabuf_write(ctx, 97, mvcol);
+		if (coda_single_mvcol(ctx->codec->src_fourcc) && i == 0)
+			coda_parabuf_write(ctx, dev->devtype->is_s5p6818 ? 96 : 97, mvcol);
 	}
 
 	return 0;
@@ -632,6 +676,14 @@ static int coda_alloc_context_buffers(struct coda_ctx *ctx,
 			DIV_ROUND_UP(q_data->rect.height, 16)) * 3200 / 8 + 512;
 		ret = coda_alloc_context_buf(ctx, &ctx->slicebuf, size,
 					     "slicebuf");
+		if (ret < 0)
+			goto err;
+	}
+
+	if (!ctx->slicebuf.vaddr && q_data->fourcc == V4L2_PIX_FMT_VP8) {
+		/* Firmware reserves 17 words per macroblock for a 2048x2048 grid. */
+		size = 17 * sizeof(u32) * 128 * 128;
+		ret = coda_alloc_context_buf(ctx, &ctx->slicebuf, size, "vp8-mb");
 		if (ret < 0)
 			goto err;
 	}
@@ -935,7 +987,7 @@ static void coda_setup_iram(struct coda_ctx *ctx)
 			goto out;
 		iram_info->axi_sram_use |= ip_bits;
 
-		/* OVL and BTP unused as there is no VC1 support yet */
+		/* OVL and BTP stay disabled, including for Nexell VC-1. */
 	}
 
 out:
@@ -1215,7 +1267,12 @@ static int coda_start_encoding(struct coda_ctx *ctx)
 		   CODA_CMD_ENC_SEQ_SRC_F_RATE);
 
 	ctx->params.codec_mode = ctx->codec->mode;
+	ctx->params.codec_mode_aux = dst_fourcc == V4L2_PIX_FMT_H263;
 	switch (dst_fourcc) {
+	case V4L2_PIX_FMT_H263:
+		coda_write(dev, CODA9_STD_H263, CODA_CMD_ENC_SEQ_COD_STD);
+		coda_write(dev, 0, CODA_CMD_ENC_SEQ_263_PARA);
+		break;
 	case V4L2_PIX_FMT_MPEG4:
 		if (dev->devtype->product == CODA_960)
 			coda_write(dev, CODA9_STD_MPEG4,
@@ -1612,6 +1669,7 @@ static int coda_prepare_encode(struct coda_ctx *ctx)
 		case V4L2_PIX_FMT_H264:
 			quant_param = ctx->params.h264_intra_qp;
 			break;
+		case V4L2_PIX_FMT_H263:
 		case V4L2_PIX_FMT_MPEG4:
 			quant_param = ctx->params.mpeg4_intra_qp;
 			break;
@@ -1628,6 +1686,7 @@ static int coda_prepare_encode(struct coda_ctx *ctx)
 		case V4L2_PIX_FMT_H264:
 			quant_param = ctx->params.h264_inter_qp;
 			break;
+		case V4L2_PIX_FMT_H263:
 		case V4L2_PIX_FMT_MPEG4:
 			quant_param = ctx->params.mpeg4_inter_qp;
 			break;
@@ -1970,11 +2029,15 @@ static int __coda_decoder_seq_init(struct coda_ctx *ctx)
 
 	ctx->params.codec_mode = ctx->codec->mode;
 	if (dev->devtype->product == CODA_960 &&
-	    src_fourcc == V4L2_PIX_FMT_MPEG4)
+	    coda_is_mp4_decoder(src_fourcc))
 		ctx->params.codec_mode_aux = CODA_MP4_AUX_MPEG4;
+	else if (src_fourcc == V4L2_PIX_FMT_VP8)
+		ctx->params.codec_mode_aux = CODA_VPX_AUX_VP8;
 	else
 		ctx->params.codec_mode_aux = 0;
-	if (src_fourcc == V4L2_PIX_FMT_MPEG4) {
+	if (src_fourcc == V4L2_PIX_FMT_VC1_ANNEX_G)
+		coda_write(dev, 0, CODA_CMD_DEC_SEQ_VC1_STREAM_FMT);
+	if (coda_is_mp4_decoder(src_fourcc)) {
 		coda_write(dev, CODA_MP4_CLASS_MPEG4,
 			   CODA_CMD_DEC_SEQ_MP4_ASP_CLASS);
 	}
@@ -1996,9 +2059,10 @@ static int __coda_decoder_seq_init(struct coda_ctx *ctx)
 	if (dev->devtype->product != CODA_960)
 		coda_write(dev, 0, CODA_CMD_DEC_SEQ_SRC_SIZE);
 
-	ctx->bit_stream_param = CODA_BIT_DEC_SEQ_INIT_ESCAPE;
+	ctx->bit_stream_param = src_fourcc == V4L2_PIX_FMT_VC1_ANNEX_G ?
+				CODA_BIT_STREAM_ROLLBACK : CODA_BIT_DEC_SEQ_INIT_ESCAPE;
 	ret = coda_command_sync(ctx, CODA_COMMAND_SEQ_INIT);
-	ctx->bit_stream_param = 0;
+	ctx->bit_stream_param &= ~CODA_BIT_DEC_SEQ_INIT_ESCAPE;
 	if (ret) {
 		v4l2_err(&dev->v4l2_dev, "CODA_COMMAND_SEQ_INIT timeout\n");
 		return ret;
@@ -2173,6 +2237,8 @@ static int __coda_start_decoding(struct coda_ctx *ctx)
 				CODA_CMD_SET_FRAME_SLICE_BB_START);
 		coda_write(dev, ctx->slicebuf.size / 1024,
 				CODA_CMD_SET_FRAME_SLICE_BB_SIZE);
+	} else if (src_fourcc == V4L2_PIX_FMT_VP8) {
+		coda_write(dev, ctx->slicebuf.paddr, CODA9_CMD_SET_FRAME_MB_BUF_BASE);
 	}
 
 	if (dev->devtype->product == CODA_HX4 ||
@@ -2361,6 +2427,9 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 	struct vb2_v4l2_buffer *dst_buf;
 	struct coda_buffer_meta *meta;
 	int width, height;
+	struct coda_buffer_meta repeat_meta;
+	u32 repeat_type = 0;
+	bool repeat = false;
 	int decoded_idx;
 	int display_idx;
 	struct coda_internal_frame *decoded_frame = NULL;
@@ -2483,6 +2552,21 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 	decoded_idx = coda_read(dev, CODA_RET_DEC_PIC_CUR_IDX);
 	display_idx = coda_read(dev, CODA_RET_DEC_PIC_FRAME_IDX);
 
+	/*
+	 * A skipped VC-1 P picture consumes a packet and repeats the reference
+	 * frame without allocating a new surface. The picture it replaces is
+	 * still due for display, so save its timestamp before reusing the slot.
+	 */
+	if (src_fourcc == V4L2_PIX_FMT_VC1_ANNEX_G && decoded_idx == -2 &&
+	    display_idx >= 0 && display_idx < ctx->num_internal_frames &&
+	    ctx->num_metas && (coda_read(dev, CODA_RET_DEC_PIC_TYPE) &
+			       CODA_PIC_TYPE_MASK) == CODA_VC1_PIC_SKIPPED) {
+		repeat_meta = ctx->internal_frames[display_idx].meta;
+		repeat_type = ctx->internal_frames[display_idx].type;
+		repeat = true;
+		decoded_idx = display_idx;
+	}
+
 	if (decoded_idx == -1) {
 		/* no frame was decoded, but we might have a display frame */
 		if (display_idx >= 0 && display_idx < ctx->num_internal_frames)
@@ -2544,7 +2628,7 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 
 		val = coda_read(dev, CODA_RET_DEC_PIC_TYPE) & 0x7;
 		decoded_frame->type = (val == 0) ? V4L2_BUF_FLAG_KEYFRAME :
-				      (val == 1) ? V4L2_BUF_FLAG_PFRAME :
+				      (val == 1 || repeat) ? V4L2_BUF_FLAG_PFRAME :
 						   V4L2_BUF_FLAG_BFRAME;
 
 		decoded_frame->error = err_mb;
@@ -2581,8 +2665,13 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 		if (dev->devtype->is_s5p6818)
 			err_copy = coda_s5p6818_copy(ctx, dst_buf);
 
-		dst_buf->flags |= ready_frame->type;
-		meta = &ready_frame->meta;
+		if (src_fourcc == V4L2_PIX_FMT_VC1_ANNEX_G) {
+			dst_buf->flags |= ctx->vc1_display_type;
+			meta = &ctx->vc1_display_meta;
+		} else {
+			dst_buf->flags |= ready_frame->type;
+			meta = &ready_frame->meta;
+		}
 		if (meta->last && !coda_reorder_enable(ctx)) {
 			/*
 			 * If this was the last decoded frame, and reordering
@@ -2644,6 +2733,14 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 	}
 
 	/* The rotator will copy the current display frame next time */
+	if (repeat) {
+		ctx->vc1_display_meta = repeat_meta;
+		ctx->vc1_display_type = repeat_type;
+	} else if (src_fourcc == V4L2_PIX_FMT_VC1_ANNEX_G &&
+		   display_idx >= 0 && display_idx < ctx->num_internal_frames) {
+		ctx->vc1_display_meta = ctx->internal_frames[display_idx].meta;
+		ctx->vc1_display_type = ctx->internal_frames[display_idx].type;
+	}
 	ctx->display_idx = display_idx;
 
 	/*

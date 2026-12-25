@@ -288,6 +288,8 @@ struct coda_ctx {
 	u32				frame_mem_ctrl;
 	u32				para_change;
 	int				display_idx;
+	struct coda_buffer_meta		vc1_display_meta;
+	u32				vc1_display_type;
 	struct dentry			*debugfs_entry;
 	bool				use_bit;
 	bool				use_vdoa;

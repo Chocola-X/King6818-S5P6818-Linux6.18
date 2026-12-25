@@ -43,7 +43,7 @@
 #define CODA_NAME		"coda"
 
 #define CODADX6_MAX_INSTANCES	4
-#define CODA_MAX_FORMATS	5
+#define CODA_MAX_FORMATS	7
 
 #define CODA_ISRAM_SIZE	(2048 * 2)
 
@@ -167,6 +167,15 @@ static const struct coda_codec coda9_codecs[] = {
 	CODA_CODEC(CODA9_MODE_DECODE_MJPG, V4L2_PIX_FMT_JPEG,	V4L2_PIX_FMT_YUV420, 8192, 8192),
 };
 
+static const struct coda_codec coda_nexell_codecs[] = {
+	CODA_CODEC(CODA9_MODE_ENCODE_MP4, V4L2_PIX_FMT_YUV420, V4L2_PIX_FMT_H263, 704, 576),
+	CODA_CODEC(CODA9_MODE_DECODE_MP4, V4L2_PIX_FMT_H263, V4L2_PIX_FMT_YUV420, 1920, 1088),
+	CODA_CODEC(CODA9_MODE_DECODE_MP2, V4L2_PIX_FMT_MPEG1, V4L2_PIX_FMT_YUV420, 1920, 1088),
+	CODA_CODEC(CODA9_MODE_DECODE_VC1, V4L2_PIX_FMT_VC1_ANNEX_G,
+		   V4L2_PIX_FMT_YUV420, 1920, 1088),
+	CODA_CODEC(CODA9_MODE_DECODE_VPX, V4L2_PIX_FMT_VP8, V4L2_PIX_FMT_YUV420, 1920, 1088),
+};
+
 struct coda_video_device {
 	const char *name;
 	enum coda_inst_type type;
@@ -206,11 +215,21 @@ static const struct coda_video_device coda_bit_jpeg_encoder = {
 	},
 };
 
+static const struct coda_video_device coda_nexell_encoder = {
+	.name = "coda-video-encoder",
+	.type = CODA_INST_ENCODER,
+	.ops = &coda_bit_encode_ops,
+	.src_formats = { V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_YUV420, V4L2_PIX_FMT_YVU420 },
+	.dst_formats = { V4L2_PIX_FMT_H264, V4L2_PIX_FMT_MPEG4, V4L2_PIX_FMT_H263 },
+};
+
 static const struct coda_video_device coda_nexell_decoder = {
 	.name = "coda-video-decoder",
 	.type = CODA_INST_DECODER,
 	.ops = &coda_bit_decode_ops,
-	.src_formats = { V4L2_PIX_FMT_H264, V4L2_PIX_FMT_MPEG2, V4L2_PIX_FMT_MPEG4 },
+	.src_formats = { V4L2_PIX_FMT_H264, V4L2_PIX_FMT_MPEG2, V4L2_PIX_FMT_MPEG4,
+			 V4L2_PIX_FMT_H263, V4L2_PIX_FMT_MPEG1, V4L2_PIX_FMT_VP8,
+			 V4L2_PIX_FMT_VC1_ANNEX_G },
 	.dst_formats = { V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_YUV420 },
 };
 
@@ -301,7 +320,7 @@ static const struct coda_video_device *coda7_video_devices[] = {
 
 static const struct coda_video_device *coda_nexell_devices[] = {
 	&coda_nexell_decoder,
-	&coda_bit_encoder,
+	&coda_nexell_encoder,
 	&coda9_jpeg_encoder,
 	&coda9_jpeg_decoder,
 };
@@ -331,28 +350,35 @@ static u32 coda_format_normalize_yuv(u32 fourcc)
 	}
 }
 
+static const struct coda_codec *
+coda_lookup_codec(const struct coda_codec *codecs, unsigned int count, u32 src, u32 dst)
+{
+	unsigned int i;
+
+	for (i = 0; i < count; i++)
+		if (codecs[i].src_fourcc == src && codecs[i].dst_fourcc == dst)
+			return &codecs[i];
+
+	return NULL;
+}
+
 static const struct coda_codec *coda_find_codec(struct coda_dev *dev,
 						int src_fourcc, int dst_fourcc)
 {
-	const struct coda_codec *codecs = dev->devtype->codecs;
-	int num_codecs = dev->devtype->num_codecs;
-	int k;
+	const struct coda_codec *codec;
 
 	src_fourcc = coda_format_normalize_yuv(src_fourcc);
 	dst_fourcc = coda_format_normalize_yuv(dst_fourcc);
 	if (src_fourcc == dst_fourcc)
 		return NULL;
 
-	for (k = 0; k < num_codecs; k++) {
-		if (codecs[k].src_fourcc == src_fourcc &&
-		    codecs[k].dst_fourcc == dst_fourcc)
-			break;
-	}
+	codec = coda_lookup_codec(dev->devtype->codecs, dev->devtype->num_codecs,
+				  src_fourcc, dst_fourcc);
+	if (!codec && dev->devtype->is_s5p6818)
+		codec = coda_lookup_codec(coda_nexell_codecs, ARRAY_SIZE(coda_nexell_codecs),
+					  src_fourcc, dst_fourcc);
 
-	if (k == num_codecs)
-		return NULL;
-
-	return &codecs[k];
+	return codec;
 }
 
 static void coda_get_max_dimensions(struct coda_dev *dev,
@@ -604,6 +630,11 @@ static unsigned int coda_estimate_sizeimage(struct coda_ctx *ctx, u32 sizeimage,
 					 width * height * 2), PAGE_SIZE);
 }
 
+/* Baseline H.263 source formats up to 4CIF. */
+static const struct v4l2_frmsize_discrete coda_h263_sizes[] = {
+	{ 128, 96 }, { 176, 144 }, { 352, 288 }, { 704, 576 },
+};
+
 static int coda_try_fmt(struct coda_ctx *ctx, const struct coda_codec *codec,
 			struct v4l2_format *f)
 {
@@ -625,6 +656,14 @@ static int coda_try_fmt(struct coda_ctx *ctx, const struct coda_codec *codec,
 	v4l_bound_align_image(&f->fmt.pix.width, MIN_W, max_w, W_ALIGN,
 			      &f->fmt.pix.height, MIN_H, max_h, H_ALIGN,
 			      S_ALIGN);
+	if (codec && codec->dst_fourcc == V4L2_PIX_FMT_H263) {
+		const struct v4l2_frmsize_discrete *size;
+
+		size = v4l2_find_nearest_size(coda_h263_sizes, ARRAY_SIZE(coda_h263_sizes),
+					      width, height, f->fmt.pix.width, f->fmt.pix.height);
+		f->fmt.pix.width = size->width;
+		f->fmt.pix.height = size->height;
+	}
 
 	switch (f->fmt.pix.pixelformat) {
 	case V4L2_PIX_FMT_NV12:
@@ -655,6 +694,10 @@ static int coda_try_fmt(struct coda_ctx *ctx, const struct coda_codec *codec,
 		break;
 	case V4L2_PIX_FMT_JPEG:
 	case V4L2_PIX_FMT_H264:
+	case V4L2_PIX_FMT_MPEG1:
+	case V4L2_PIX_FMT_H263:
+	case V4L2_PIX_FMT_VC1_ANNEX_G:
+	case V4L2_PIX_FMT_VP8:
 	case V4L2_PIX_FMT_MPEG4:
 	case V4L2_PIX_FMT_MPEG2:
 		f->fmt.pix.bytesperline = 0;
@@ -1305,6 +1348,15 @@ static int coda_enum_framesizes(struct file *file, void *fh,
 	struct coda_q_data *q_data_dst;
 	const struct coda_codec *codec;
 
+	if (ctx->cvd == &coda_nexell_encoder &&
+	    fsize->pixel_format == V4L2_PIX_FMT_H263) {
+		if (fsize->index >= ARRAY_SIZE(coda_h263_sizes))
+			return -EINVAL;
+		fsize->type = V4L2_FRMSIZE_TYPE_DISCRETE;
+		fsize->discrete = coda_h263_sizes[fsize->index];
+		return 0;
+	}
+
 	if (fsize->index)
 		return -EINVAL;
 
@@ -1313,6 +1365,9 @@ static int coda_enum_framesizes(struct file *file, void *fh,
 		q_data_dst = get_q_data(ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE);
 		codec = coda_find_codec(ctx->dev, fsize->pixel_format,
 					q_data_dst->fourcc);
+	} else if (ctx->cvd == &coda_nexell_decoder) {
+		codec = coda_find_codec(ctx->dev, fsize->pixel_format,
+					V4L2_PIX_FMT_YUV420);
 	} else {
 		codec = coda_find_codec(ctx->dev, V4L2_PIX_FMT_YUV420,
 					fsize->pixel_format);
@@ -1349,6 +1404,9 @@ static int coda_enum_frameintervals(struct file *file, void *fh,
 		q_data = get_q_data(ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE);
 		codec = coda_find_codec(ctx->dev, f->pixel_format,
 					q_data->fourcc);
+	} else if (ctx->cvd == &coda_nexell_decoder) {
+		codec = coda_find_codec(ctx->dev, f->pixel_format,
+					V4L2_PIX_FMT_YUV420);
 	} else {
 		codec = coda_find_codec(ctx->dev, V4L2_PIX_FMT_YUV420,
 					f->pixel_format);
@@ -2076,6 +2134,12 @@ static int coda_start_streaming(struct vb2_queue *q, unsigned int count)
 		goto out;
 
 	q_data_dst = get_q_data(ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE);
+	if (q_data_dst->fourcc == V4L2_PIX_FMT_H263 &&
+	    (q_data_src->rect.width != q_data_dst->width ||
+	     q_data_src->rect.height != q_data_dst->height)) {
+		ret = -EINVAL;
+		goto err;
+	}
 	if ((q_data_src->rect.width != q_data_dst->width &&
 	     round_up(q_data_src->rect.width, 16) != q_data_dst->width) ||
 	    (q_data_src->rect.height != q_data_dst->height &&
