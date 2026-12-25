@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Nexell S5P6818 MLC0 RGB1 -> DPC0 -> HDMI.
+ * Nexell S5P6818 MLC0 RGB1 + video -> DPC0 -> HDMI.
  *
  * Firmware establishes the routing, clocks and progressive RGB pipeline.
  * Scan out contiguous GEM buffers and return to firmware memory on disable.
@@ -22,6 +22,7 @@
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_atomic.h>
+#include <drm/drm_debugfs.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_edid.h>
 #include <drm/drm_fb_helper.h>
@@ -38,6 +39,23 @@
 
 #define MLC_CTRL		0x00
 #define MLC_TOP_DIRTY		BIT(3)
+#define MLC_PRIORITY		GENMASK(9, 8)
+#define VID_X			0x74
+#define VID_Y			0x78
+#define VID_CTRL		0x7c
+#define VID_POWER		BIT(15)
+#define VID_AWAKE		BIT(14)
+#define VID_ENABLE		BIT(5)
+#define VID_DIRTY		BIT(4)
+#define VID_STRIDE		0x80
+#define VID_ADDR		0x8c
+#define VID_CB_ADDR		0x90
+#define VID_CR_ADDR		0x94
+#define VID_CB_STRIDE		0x98
+#define VID_CR_STRIDE		0x9c
+#define VID_HSCALE		0xa0
+#define VID_VSCALE		0xa4
+#define VID_FILTER		GENMASK(29, 28)
 #define MLC_SIZE		0x04
 #define RGB1_X			0x40
 #define RGB1_Y			0x44
@@ -124,6 +142,7 @@ struct nx_display {
 	struct drm_device drm;
 	struct drm_simple_display_pipe pipe;
 	struct drm_connector connector;
+	struct drm_plane video;
 	void __iomem *mlc;
 	void __iomem *dpc;
 	void __iomem *sync;
@@ -625,6 +644,175 @@ static void nx_scanout(struct nx_display *nx, struct drm_plane_state *state)
 		drm_err_ratelimited(&nx->drm, "RGB1 latch timeout\n");
 }
 
+static int nx_video_show(struct seq_file *m, void *unused)
+{
+	struct drm_debugfs_entry *entry = m->private;
+	struct nx_display *nx = to_nx(entry->dev);
+	int idx;
+
+	if (!drm_dev_enter(entry->dev, &idx))
+		return -ENODEV;
+
+	seq_printf(m, "control %08x priority %u\n",
+		   readl(nx->mlc + VID_CTRL),
+		   (u32)FIELD_GET(MLC_PRIORITY, readl(nx->mlc + MLC_CTRL)));
+	seq_printf(m, "window %08x %08x scale %08x %08x\n",
+		   readl(nx->mlc + VID_X), readl(nx->mlc + VID_Y),
+		   readl(nx->mlc + VID_HSCALE), readl(nx->mlc + VID_VSCALE));
+	seq_printf(m, "strides %u %u %u\n", readl(nx->mlc + VID_STRIDE),
+		   readl(nx->mlc + VID_CB_STRIDE), readl(nx->mlc + VID_CR_STRIDE));
+	drm_dev_exit(idx);
+
+	return 0;
+}
+
+static int nx_video_check(struct drm_plane *plane, struct drm_atomic_state *atomic)
+{
+	struct drm_plane_state *s = drm_atomic_get_new_plane_state(atomic, plane);
+	struct drm_crtc_state *crtc;
+	unsigned int i;
+	int ret;
+
+	if (!s->crtc)
+		return 0;
+
+	crtc = drm_atomic_get_new_crtc_state(atomic, s->crtc);
+	ret = drm_atomic_helper_check_plane_state(s, crtc, 1 << 14, 4 << 16,
+						 true, false);
+	if (ret || !s->visible)
+		return ret;
+
+	/* Do not round a clipped source into a neighbouring chroma sample. */
+	if ((s->src.x1 | s->src.y1 | s->src.x2 | s->src.y2) & 0x1ffff)
+		return -EINVAL;
+	if (s->src_x != s->src.x1 || s->src_y != s->src.y1 ||
+	    s->src_w != drm_rect_width(&s->src) ||
+	    s->src_h != drm_rect_height(&s->src) ||
+	    s->crtc_w < 2 || s->crtc_h < 2)
+		return -EINVAL;
+
+	for (i = 0; i < 3; i++) {
+		dma_addr_t addr = drm_fb_dma_get_gem_addr(s->fb, s, i);
+
+		if (!IS_ALIGNED(addr, 8) || !IS_ALIGNED(s->fb->pitches[i], 8))
+			return -EINVAL;
+	}
+
+	return 0;
+}
+
+static u32 nx_video_ratio(u32 src, u32 dst, bool vertical)
+{
+	u32 ratio;
+
+	if (src == dst)
+		return 1 << 11;
+
+	/* The interpolator samples both endpoints when enlarging. */
+	if (dst > src) {
+		src--;
+		dst--;
+		ratio = (src << 11) / dst;
+		/* Keep the last vertical tap inside the line buffer. */
+		if (vertical && ratio * dst == src << 11)
+			ratio--;
+	} else {
+		ratio = (src << 11) / dst;
+	}
+
+	return VID_FILTER | ratio;
+}
+
+static bool nx_video_latch(struct nx_display *nx, u32 ctrl)
+{
+	u32 val;
+
+	writel(ctrl | VID_DIRTY, nx->mlc + VID_CTRL);
+	if (!readl_poll_timeout(nx->mlc + VID_CTRL, val, !(val & VID_DIRTY),
+				500, 100000))
+		return true;
+
+	drm_err_ratelimited(&nx->drm, "video layer latch timeout\n");
+	return false;
+}
+
+static void nx_video_stop(struct nx_display *nx)
+{
+	u32 ctrl = readl(nx->mlc + VID_CTRL);
+
+	if (!(ctrl & VID_ENABLE))
+		return;
+
+	/* Stop the fetch before putting the line buffer to sleep. */
+	if (!nx_video_latch(nx, ctrl & ~VID_ENABLE))
+		return;
+	writel(1 << 11, nx->mlc + VID_HSCALE);
+	writel(1 << 11, nx->mlc + VID_VSCALE);
+	nx_video_latch(nx, 0);
+}
+
+static void nx_video_scanout(struct nx_display *nx, struct drm_plane_state *s)
+{
+	struct drm_framebuffer *fb;
+	u32 ctrl;
+
+	if (!s || !s->visible) {
+		nx_video_stop(nx);
+		return;
+	}
+
+	fb = s->fb;
+	/* Priority zero places video above both RGB layers. */
+	ctrl = readl(nx->mlc + MLC_CTRL);
+	if (ctrl & MLC_PRIORITY)
+		writel((ctrl & ~MLC_PRIORITY) | MLC_TOP_DIRTY, nx->mlc + MLC_CTRL);
+
+	writel((s->dst.x1 << 16) | (s->dst.x2 - 1), nx->mlc + VID_X);
+	writel((s->dst.y1 << 16) | (s->dst.y2 - 1), nx->mlc + VID_Y);
+	writel(nx_video_ratio(s->src_w >> 16, s->crtc_w, false), nx->mlc + VID_HSCALE);
+	writel(nx_video_ratio(s->src_h >> 16, s->crtc_h, true), nx->mlc + VID_VSCALE);
+	writel(fb->pitches[0], nx->mlc + VID_STRIDE);
+	writel(fb->pitches[1], nx->mlc + VID_CB_STRIDE);
+	writel(fb->pitches[2], nx->mlc + VID_CR_STRIDE);
+	writel(drm_fb_dma_get_gem_addr(fb, s, 0), nx->mlc + VID_ADDR);
+	writel(drm_fb_dma_get_gem_addr(fb, s, 1), nx->mlc + VID_CB_ADDR);
+	writel(drm_fb_dma_get_gem_addr(fb, s, 2), nx->mlc + VID_CR_ADDR);
+
+	/* FORMAT = 0 selects separate Y, Cb and Cr planes with 4:2:0 sampling. */
+	nx_video_latch(nx, VID_POWER | VID_AWAKE | VID_ENABLE);
+}
+
+static void nx_video_update(struct drm_plane *plane, struct drm_atomic_state *atomic)
+{
+	struct nx_display *nx = to_nx(plane->dev);
+	struct drm_crtc_state *crtc;
+	int idx;
+
+	crtc = drm_atomic_get_new_crtc_state(atomic, &nx->pipe.crtc);
+	/* Modesets program both layers after the DPC clock has settled. */
+	if (!crtc || !crtc->active || drm_atomic_crtc_needs_modeset(crtc))
+		return;
+	if (!drm_dev_enter(plane->dev, &idx))
+		return;
+	nx_video_scanout(nx, drm_atomic_get_new_plane_state(atomic, plane));
+	drm_dev_exit(idx);
+}
+
+static const struct drm_plane_helper_funcs nx_video_helpers = {
+	.atomic_check = nx_video_check,
+	.atomic_update = nx_video_update,
+	.atomic_disable = nx_video_update,
+};
+
+static const struct drm_plane_funcs nx_video_funcs = {
+	.update_plane = drm_atomic_helper_update_plane,
+	.disable_plane = drm_atomic_helper_disable_plane,
+	.destroy = drm_plane_cleanup,
+	.reset = drm_atomic_helper_plane_reset,
+	.atomic_duplicate_state = drm_atomic_helper_plane_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_plane_destroy_state,
+};
+
 static void nx_enable(struct drm_simple_display_pipe *pipe,
 		      struct drm_crtc_state *crtc_state, struct drm_plane_state *plane_state)
 {
@@ -662,6 +850,7 @@ static void nx_enable(struct drm_simple_display_pipe *pipe,
 		goto out;
 	nx_set_avi(nx, m);
 	nx_scanout(nx, plane_state);
+	nx_video_scanout(nx, drm_atomic_get_new_plane_state(crtc_state->state, &nx->video));
 	nx_link_enable(nx, true);
 out:
 	mutex_unlock(&nx->link_lock);
@@ -677,6 +866,7 @@ static void nx_disable(struct drm_simple_display_pipe *pipe)
 		return;
 	mutex_lock(&nx->link_lock);
 	nx_link_enable(nx, false);
+	nx_video_stop(nx);
 	nx_scanout(nx, NULL);
 	mutex_unlock(&nx->link_lock);
 	drm_dev_exit(idx);
@@ -762,6 +952,7 @@ static void nx_put_ddc(void *data)
 
 static int nx_probe(struct platform_device *pdev)
 {
+	static const u32 video_formats[] = { DRM_FORMAT_YUV420 };
 	static const u32 formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
 	struct device *dev = &pdev->dev;
 	struct drm_connector *connector;
@@ -850,7 +1041,8 @@ static int nx_probe(struct platform_device *pdev)
 		return ret;
 	drm->mode_config.funcs = &nx_mode_funcs;
 	drm->mode_config.max_width = 1920;
-	drm->mode_config.max_height = 1080;
+	/* H.264 capture pads a 1080-line picture to whole macroblocks. */
+	drm->mode_config.max_height = 1088;
 	drm->mode_config.preferred_depth = 24;
 
 	ret = drm_connector_init_with_ddc(drm, connector, &nx_connector_funcs,
@@ -864,6 +1056,12 @@ static int nx_probe(struct platform_device *pdev)
 					   ARRAY_SIZE(formats), NULL, connector);
 	if (ret)
 		return ret;
+	ret = drm_universal_plane_init(drm, &nx->video, drm_crtc_mask(&nx->pipe.crtc),
+				       &nx_video_funcs, video_formats, ARRAY_SIZE(video_formats),
+				       NULL, DRM_PLANE_TYPE_OVERLAY, "MLC video");
+	if (ret)
+		return ret;
+	drm_plane_helper_add(&nx->video, &nx_video_helpers);
 	drm_mode_config_reset(drm);
 
 	nx->firmware_addr = res.start;
@@ -877,6 +1075,7 @@ static int nx_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "HDMI audio codec\n");
 
+	drm_debugfs_add_file(drm, "mlc_video", nx_video_show, NULL);
 	drm_kms_helper_poll_init(drm);
 	ret = drm_dev_register(drm, 0);
 	if (ret) {
@@ -896,6 +1095,7 @@ static void nx_remove(struct platform_device *pdev)
 	drm_dev_unplug(&nx->drm);
 	drm_atomic_helper_shutdown(&nx->drm);
 	/* Unplug prevents the normal disable callback entering the device. */
+	nx_video_stop(nx);
 	nx_scanout(nx, NULL);
 }
 
