@@ -850,7 +850,7 @@ static void nx_enable(struct drm_simple_display_pipe *pipe,
 		goto out;
 	nx_set_avi(nx, m);
 	nx_scanout(nx, plane_state);
-	nx_video_scanout(nx, drm_atomic_get_new_plane_state(crtc_state->state, &nx->video));
+	nx_video_scanout(nx, nx->video.state);
 	nx_link_enable(nx, true);
 out:
 	mutex_unlock(&nx->link_lock);
