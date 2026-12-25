@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VIDEO_S5P6818_SCALER
+	tristate "Nexell S5P6818 image scaler"
+	depends on V4L_MEM2MEM_DRIVERS && VIDEO_DEV && HAS_DMA
+	depends on (ARCH_NEXELL || COMPILE_TEST) && OF && RESET_CONTROLLER
+	select VIDEOBUF2_DMA_CONTIG
+	select V4L2_MEM2MEM_DEV
+	help
+	  Use the S5P6818 scaler to resize planar YUV images through the
+	  V4L2 memory-to-memory API. Both queues support streaming with
+	  memory-mapped or DMA-BUF buffers. To build this driver as a
+	  module, choose M here. The module is called s5p6818-scaler.
