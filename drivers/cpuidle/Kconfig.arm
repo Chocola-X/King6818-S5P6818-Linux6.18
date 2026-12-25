@@ -14,6 +14,15 @@ config ARM_CPUIDLE
 	  initialized by calling the CPU operations init idle hook
 	  provided by architecture code.
 
+config ARM_S5P6818_CPUIDLE
+	bool "Nexell S5P6818 WFI accounting"
+	depends on ARM64 && ARCH_NEXELL
+	help
+	  Register the architectural wait-for-interrupt state with CPUIdle
+	  on S5P6818 boards without firmware idle states. This provides
+	  residency accounting and does not request CPU power down.
+	  Firmware idle states take precedence when available.
+
 config ARM_PSCI_CPUIDLE
 	bool "PSCI CPU idle Driver"
 	depends on ARM_PSCI_FW
