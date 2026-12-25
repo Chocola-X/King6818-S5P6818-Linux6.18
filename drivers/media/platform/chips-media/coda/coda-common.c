@@ -65,6 +65,10 @@ int coda_debug;
 module_param(coda_debug, int, 0644);
 MODULE_PARM_DESC(coda_debug, "Debug level (0-2)");
 
+static bool direct_h264;
+module_param(direct_h264, bool, 0644);
+MODULE_PARM_DESC(direct_h264, "Allow Nexell H.264 decode into contiguous MMAP buffers on new opens");
+
 static int disable_tiling;
 module_param(disable_tiling, int, 0644);
 MODULE_PARM_DESC(disable_tiling, "Disable tiled frame buffers");
@@ -1027,6 +1031,11 @@ static int coda_reqbufs(struct file *file, void *priv,
 	struct coda_ctx *ctx = file_to_ctx(file);
 	int ret;
 
+	if (ctx->dev->devtype->is_s5p6818 && ctx->inst_type == CODA_INST_DECODER &&
+	    rb->type == V4L2_BUF_TYPE_VIDEO_CAPTURE && ctx->use_bit &&
+	    v4l2_m2m_get_dst_vq(ctx->fh.m2m_ctx)->mem_ops == &vb2_dma_contig_memops)
+		rb->count = min_t(u32, rb->count, CODA_MAX_FRAMEBUFFERS);
+
 	ret = v4l2_m2m_reqbufs(file, ctx->fh.m2m_ctx, rb);
 	if (ret)
 		return ret;
@@ -1669,6 +1678,11 @@ static int coda_job_ready(void *m2m_priv)
 		struct coda_buffer_meta *meta;
 		unsigned int count;
 
+		/* Keep the firmware minimum available even if userspace holds frames. */
+		if (ctx->direct_min_queued &&
+		    v4l2_m2m_num_dst_bufs_ready(ctx->fh.m2m_ctx) < ctx->direct_min_queued)
+			return 0;
+
 		count = hweight32(ctx->frm_dis_flg);
 		if (ctx->use_vdoa && count >= (ctx->num_internal_frames - 1)) {
 			coda_dbg(1, ctx,
@@ -1793,6 +1807,10 @@ static int coda_queue_setup(struct vb2_queue *vq,
 	struct coda_ctx *ctx = vb2_get_drv_priv(vq);
 	struct coda_q_data *q_data;
 	unsigned int size;
+
+	/* SET_FRAME_BUF freezes the index-to-address mapping until STREAMOFF. */
+	if (vq->type == V4L2_BUF_TYPE_VIDEO_CAPTURE && ctx->direct_min_queued)
+		return -EBUSY;
 
 	q_data = get_q_data(ctx, vq->type);
 	size = q_data->sizeimage;
@@ -2002,6 +2020,9 @@ static void coda_buf_queue(struct vb2_buffer *vb)
 		if ((ctx->inst_type == CODA_INST_ENCODER || !ctx->use_bit) &&
 		    vq->type == V4L2_BUF_TYPE_VIDEO_OUTPUT)
 			vbuf->sequence = ctx->qsequence++;
+		if (ctx->direct_min_queued && vq->type == V4L2_BUF_TYPE_VIDEO_CAPTURE &&
+		    vb->index < ctx->num_internal_frames)
+			set_bit(vb->index, &ctx->returned_frames);
 		v4l2_m2m_buf_queue(ctx->fh.m2m_ctx, vbuf);
 	}
 }
@@ -2677,7 +2698,8 @@ int coda_decoder_queue_init(void *priv, struct vb2_queue *src_vq,
 	dst_vq->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
 	if (ctx->dev->devtype->is_s5p6818) {
 		dst_vq->io_modes = VB2_MMAP;
-		dst_vq->mem_ops = &vb2_vmalloc_memops;
+		dst_vq->mem_ops = READ_ONCE(direct_h264) ? &vb2_dma_contig_memops :
+							 &vb2_vmalloc_memops;
 	} else {
 		dst_vq->io_modes = VB2_DMABUF | VB2_MMAP;
 		dst_vq->dma_attrs = DMA_ATTR_NO_KERNEL_MAPPING;

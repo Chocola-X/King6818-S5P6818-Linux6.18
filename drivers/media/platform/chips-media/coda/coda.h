@@ -285,6 +285,8 @@ struct coda_ctx {
 	int				tiled_map_type;
 	u32				bit_stream_param;
 	u32				frm_dis_flg;
+	unsigned int				direct_min_queued;
+	unsigned long			returned_frames;
 	u32				frame_mem_ctrl;
 	u32				para_change;
 	int				display_idx;

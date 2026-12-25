@@ -513,6 +513,8 @@ static void coda_free_framebuffers(struct coda_ctx *ctx)
 {
 	int i;
 
+	ctx->direct_min_queued = 0;
+
 	for (i = 0; i < CODA_MAX_FRAMEBUFFERS; i++) {
 		struct coda_aux_buf *buf = &ctx->internal_frames[i].buf;
 
@@ -534,6 +536,37 @@ static bool coda_is_mp4_decoder(u32 fourcc)
 static bool coda_single_mvcol(u32 fourcc)
 {
 	return coda_is_mp4_decoder(fourcc) || fourcc == V4L2_PIX_FMT_VC1_ANNEX_G;
+}
+
+/*
+ * The firmware numbers its reference surfaces at SET_FRAME_BUF time.
+ * MMAP gives them stable addresses until STREAMOFF. Only hand the whole
+ * capture pool to the BIT processor if every surface is already queued.
+ */
+static unsigned int coda_direct_h264(struct coda_ctx *ctx, unsigned int size)
+{
+	struct vb2_queue *q = v4l2_m2m_get_dst_vq(ctx->fh.m2m_ctx);
+	unsigned int count = vb2_get_num_buffers(q);
+	unsigned int needed = ctx->num_internal_frames;
+	unsigned int i;
+
+	if (ctx->codec->src_fourcc != V4L2_PIX_FMT_H264 ||
+	    !ctx->dev->devtype->is_s5p6818 || q->mem_ops != &vb2_dma_contig_memops ||
+	    ctx->tiled_map_type || count < needed + 2 || count > CODA_MAX_FRAMEBUFFERS ||
+	    v4l2_m2m_num_dst_bufs_ready(ctx->fh.m2m_ctx) != count)
+		return 0;
+
+	for (i = 0; i < count; i++) {
+		struct vb2_buffer *vb = vb2_get_buffer(q, i);
+
+		if (!vb || vb2_plane_size(vb, 0) < size)
+			return 0;
+	}
+
+	ctx->num_internal_frames = count;
+	ctx->returned_frames = 0;
+	coda_dbg(1, ctx, "direct H.264 decode into %u capture buffers\n", count);
+	return needed;
 }
 
 static int coda_alloc_framebuffers(struct coda_ctx *ctx,
@@ -559,9 +592,11 @@ static int coda_alloc_framebuffers(struct coda_ctx *ctx,
 	else
 		ycbcr_size = ysize + ysize / 2;
 
-	/* Allocate frame buffers */
+	ctx->direct_min_queued = coda_direct_h264(ctx, ycbcr_size);
+
+	/* In direct mode only the motion vectors are driver-private. */
 	for (i = 0; i < ctx->num_internal_frames; i++) {
-		size_t size = ycbcr_size;
+		size_t size = ctx->direct_min_queued ? 0 : ycbcr_size;
 		char *name;
 
 		/* Add space for mvcol buffers */
@@ -613,9 +648,16 @@ static int coda_alloc_framebuffers(struct coda_ctx *ctx,
 
 		/* Start addresses of Y, Cb, Cr planes */
 		y = ctx->internal_frames[i].buf.paddr;
+		if (ctx->direct_min_queued) {
+			struct vb2_queue *q = v4l2_m2m_get_dst_vq(ctx->fh.m2m_ctx);
+
+			mvcol = y;
+			y = vb2_dma_contig_plane_dma_addr(vb2_get_buffer(q, i), 0);
+		} else {
+			mvcol = y + ysize + ysize / 2;
+		}
 		cb = y + ysize;
-		cr = y + ysize + ysize/4;
-		mvcol = y + ysize + ysize/4 + ysize/4;
+		cr = cb + ysize / 4;
 		if (ctx->tiled_map_type == GDI_TILED_FRAME_MB_RASTER_MAP) {
 			cb = round_up(cb, 4096);
 			mvcol = cb + ysize/2;
@@ -2412,6 +2454,10 @@ static int coda_prepare_decode(struct coda_ctx *ctx)
 	/* Clear error return value */
 	coda_write(dev, 0, CODA_RET_DEC_PIC_ERR_MB);
 
+	/* Release a displayed reference only once userspace has requeued it. */
+	if (ctx->direct_min_queued)
+		ctx->frm_dis_flg &= ~xchg(&ctx->returned_frames, 0UL);
+
 	trace_coda_dec_pic_run(ctx, meta);
 
 	coda_command_async(ctx, CODA_COMMAND_PIC_RUN);
@@ -2536,8 +2582,8 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 	ctx->frm_dis_flg = coda_read(dev,
 				     CODA_REG_BIT_FRM_DIS_FLG(ctx->reg_idx));
 
-	/* The previous display frame was copied out and can be overwritten */
-	if (ctx->display_idx >= 0 &&
+	/* A copied display frame can be overwritten immediately. */
+	if (!ctx->direct_min_queued && ctx->display_idx >= 0 &&
 	    ctx->display_idx < ctx->num_internal_frames) {
 		ctx->frm_dis_flg &= ~(1 << ctx->display_idx);
 		coda_write(dev, ctx->frm_dis_flg,
@@ -2655,14 +2701,26 @@ static void coda_finish_decode(struct coda_ctx *ctx)
 
 		ready_frame = &ctx->internal_frames[ctx->display_idx];
 
-		dst_buf = v4l2_m2m_dst_buf_remove(ctx->fh.m2m_ctx);
+		if (ctx->direct_min_queued) {
+			ctx->frm_dis_flg |= BIT(ctx->display_idx);
+			dst_buf = v4l2_m2m_dst_buf_remove_by_idx(ctx->fh.m2m_ctx,
+								ctx->display_idx);
+			if (!dst_buf) {
+				v4l2_err(&dev->v4l2_dev, "display surface unavailable\n");
+				vb2_queue_error(v4l2_m2m_get_dst_vq(ctx->fh.m2m_ctx));
+				ctx->aborting = true;
+				return;
+			}
+		} else {
+			dst_buf = v4l2_m2m_dst_buf_remove(ctx->fh.m2m_ctx);
+		}
 		dst_buf->sequence = ctx->osequence++;
 
 		dst_buf->field = V4L2_FIELD_NONE;
 		dst_buf->flags &= ~(V4L2_BUF_FLAG_KEYFRAME |
 					     V4L2_BUF_FLAG_PFRAME |
 					     V4L2_BUF_FLAG_BFRAME);
-		if (dev->devtype->is_s5p6818)
+		if (dev->devtype->is_s5p6818 && !ctx->direct_min_queued)
 			err_copy = coda_s5p6818_copy(ctx, dst_buf);
 
 		if (src_fourcc == V4L2_PIX_FMT_VC1_ANNEX_G) {
