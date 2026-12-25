@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/nexell,s5p6818-scaler.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Nexell S5P6818 memory-to-memory scaler
+
+maintainers:
+  - Chocola-X <chocola@nekopara.uk>
+
+properties:
+  compatible:
+    const: nexell,s5p6818-scaler
+  reg:
+    items:
+      - description: Scaling engine and filter coefficients
+      - description: Local clock gate
+  reg-names:
+    items:
+      - const: scaler
+      - const: clkenb
+  clocks:
+    maxItems: 1
+  interrupts:
+    maxItems: 1
+  resets:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - clocks
+  - interrupts
+  - resets
+
+additionalProperties: false
