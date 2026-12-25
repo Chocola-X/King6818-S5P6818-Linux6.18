@@ -896,6 +896,15 @@ static void nx_update(struct drm_simple_display_pipe *pipe, struct drm_plane_sta
 	if (!state->visible || drm_atomic_crtc_needs_modeset(pipe->crtc.state))
 		return;
 
+	/*
+	 * The simple pipe adds all affected planes even for video-only
+	 * flips. The video update already waits for the next vertical
+	 * blank, so avoid a second latch for an unchanged RGB1 scanout.
+	 */
+	if (nx->video.state->visible && old->visible && old->fb == state->fb &&
+	    drm_rect_equals(&old->src, &state->src))
+		return;
+
 	if (!drm_dev_enter(&nx->drm, &idx))
 		return;
 
