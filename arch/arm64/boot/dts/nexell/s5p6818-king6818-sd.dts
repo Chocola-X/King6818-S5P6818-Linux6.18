@@ -76,6 +76,15 @@
 
 / {
 	soc {
+		scaler@c0066000 {
+			compatible = "nexell,s5p6818-scaler";
+			reg = <0xc0066000 0x1000>, <0xc00b6000 4>;
+			reg-names = "scaler", "clkenb";
+			interrupts = <GIC_SPI 19 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&clkpwr S5P6818_BCLK>;
+			resets = <&rst 38>;
+		};
+
 		video-codec@c0080000 {
 			compatible = "nexell,s5p6818-coda960";
 			reg = <0xc0080000 0x4000>, <0xc00c7000 4>;
