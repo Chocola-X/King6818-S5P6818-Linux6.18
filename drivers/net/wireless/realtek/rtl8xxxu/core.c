@@ -8053,7 +8053,14 @@ static void rtl8xxxu_disconnect(struct usb_interface *interface)
 	mutex_destroy(&priv->syson_indirect_access_mutex);
 	mutex_destroy(&priv->h2c_mutex);
 
-	if (priv->udev->state != USB_STATE_NOTATTACHED) {
+	/*
+	 * USB core unbinds this interface before suspend. A device reset
+	 * would also tear down the sibling Bluetooth interfaces on a
+	 * composite RTL8723BU while btusb still has URBs in flight.
+	 */
+	if (priv->udev->state != USB_STATE_NOTATTACHED &&
+	    !(priv->rtl_chip == RTL8723B && priv->has_bluetooth &&
+	      priv->udev->actconfig->desc.bNumInterfaces > 1)) {
 		dev_info(&priv->udev->dev,
 			 "Device still attached, trying to reset\n");
 		usb_reset_device(priv->udev);
