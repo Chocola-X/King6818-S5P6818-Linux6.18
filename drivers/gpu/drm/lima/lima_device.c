@@ -360,6 +360,12 @@ int lima_device_init(struct lima_device *ldev)
 	dma_set_coherent_mask(ldev->dev, DMA_BIT_MASK(32));
 	dma_set_max_seg_size(ldev->dev, UINT_MAX);
 
+	if (ldev->id == lima_gpu_mali400) {
+		err = lima_mmu_init_fault_pd(ldev);
+		if (err)
+			return err;
+	}
+
 	err = lima_clk_init(ldev);
 	if (err)
 		return err;

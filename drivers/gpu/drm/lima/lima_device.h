@@ -62,6 +62,8 @@ struct lima_ip {
 	union {
 		/* gp/pp */
 		bool async_reset;
+		/* mmu */
+		bool draining;
 		/* l2 cache */
 		spinlock_t lock;
 		/* pmu/bcast */
@@ -94,6 +96,7 @@ struct lima_device {
 	struct lima_sched_pipe pipe[lima_pipe_num];
 
 	struct lima_vm *empty_vm;
+	dma_addr_t fault_pd;
 	uint64_t va_start;
 	uint64_t va_end;
 

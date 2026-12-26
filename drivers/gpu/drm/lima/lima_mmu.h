@@ -4,9 +4,12 @@
 #ifndef __LIMA_MMU_H__
 #define __LIMA_MMU_H__
 
+struct lima_device;
 struct lima_ip;
 struct lima_vm;
 
+int lima_mmu_init_fault_pd(struct lima_device *dev);
+void lima_mmu_drain_fault(struct lima_ip *ip);
 int lima_mmu_resume(struct lima_ip *ip);
 void lima_mmu_suspend(struct lima_ip *ip);
 int lima_mmu_init(struct lima_ip *ip);

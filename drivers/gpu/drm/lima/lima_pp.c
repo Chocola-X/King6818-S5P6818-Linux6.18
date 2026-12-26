@@ -10,6 +10,7 @@
 
 #include "lima_device.h"
 #include "lima_pp.h"
+#include "lima_mmu.h"
 #include "lima_dlbu.h"
 #include "lima_bcast.h"
 #include "lima_vm.h"
@@ -179,7 +180,7 @@ static int lima_pp_hard_reset_poll(struct lima_ip *ip)
 	return pp_read(LIMA_PP_PERF_CNT_0_LIMIT) == 0xC01A0000;
 }
 
-static int lima_pp_hard_reset(struct lima_ip *ip)
+static int lima_pp_hard_reset(struct lima_ip *ip, struct lima_ip *mmu)
 {
 	struct lima_device *dev = ip->dev;
 	int ret;
@@ -188,6 +189,7 @@ static int lima_pp_hard_reset(struct lima_ip *ip)
 	pp_write(LIMA_PP_INT_MASK, 0);
 
 	pp_write(LIMA_PP_CTRL, LIMA_PP_CTRL_STOP_BUS);
+	lima_mmu_drain_fault(mmu);
 	ret = lima_poll_timeout(ip, lima_pp_bus_stop_poll, 10, 100);
 	if (ret) {
 		dev_err(dev->dev, "%s bus stop timeout\n", lima_ip_name(ip));
@@ -431,7 +433,7 @@ static void lima_pp_task_error(struct lima_sched_pipe *pipe)
 			lima_ip_name(ip), i, pp_read(LIMA_PP_INT_STATUS),
 			pp_read(LIMA_PP_STATUS));
 
-		lima_pp_hard_reset(ip);
+		lima_pp_hard_reset(ip, pipe->mmu[i]);
 	}
 
 	if (pipe->bcast_processor)

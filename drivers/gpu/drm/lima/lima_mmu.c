@@ -152,13 +152,52 @@ void lima_mmu_switch_vm(struct lima_ip *ip, struct lima_vm *vm)
 			      !(v & LIMA_MMU_STATUS_STALL_ACTIVE));
 }
 
+/*
+ * On Mali-400 a faulting pixel processor cannot acknowledge STOP_BUS
+ * until its outstanding transactions complete. Give it a private
+ * scratch page for every address, never a mapping into a client VM.
+ */
+int lima_mmu_init_fault_pd(struct lima_device *dev)
+{
+	u32 *pd, *pt;
+	unsigned int i;
+
+	pd = dmam_alloc_coherent(dev->dev, 3 * LIMA_PAGE_SIZE, &dev->fault_pd,
+				 GFP_KERNEL);
+	if (!pd)
+		return -ENOMEM;
+
+	pt = pd + LIMA_PAGE_ENT_NUM;
+	for (i = 0; i < LIMA_PAGE_ENT_NUM; i++) {
+		pd[i] = (dev->fault_pd + LIMA_PAGE_SIZE) | LIMA_VM_FLAG_PRESENT;
+		pt[i] = (dev->fault_pd + 2 * LIMA_PAGE_SIZE) | LIMA_VM_FLAGS_UNCACHE;
+	}
+
+	return 0;
+}
+
+void lima_mmu_drain_fault(struct lima_ip *ip)
+{
+	if (ip->dev->id != lima_gpu_mali400 ||
+	    !(mmu_read(LIMA_MMU_STATUS) & LIMA_MMU_STATUS_PAGE_FAULT_ACTIVE))
+		return;
+
+	/* A page fault already stalls translation. STOP_BUS is pending. */
+	ip->data.draining = true;
+	mmu_write(LIMA_MMU_INT_MASK, 0);
+	mmu_write(LIMA_MMU_DTE_ADDR, ip->dev->fault_pd);
+	mmu_write(LIMA_MMU_COMMAND, LIMA_MMU_COMMAND_ZAP_CACHE);
+	mmu_write(LIMA_MMU_COMMAND, LIMA_MMU_COMMAND_PAGE_FAULT_DONE);
+}
+
 void lima_mmu_page_fault_resume(struct lima_ip *ip)
 {
 	struct lima_device *dev = ip->dev;
 	u32 status = mmu_read(LIMA_MMU_STATUS);
 	u32 v;
 
-	if (status & LIMA_MMU_STATUS_PAGE_FAULT_ACTIVE) {
+	if (ip->data.draining || (status & LIMA_MMU_STATUS_PAGE_FAULT_ACTIVE)) {
+		ip->data.draining = false;
 		dev_info(dev->dev, "%s resume\n", lima_ip_name(ip));
 
 		mmu_write(LIMA_MMU_INT_MASK, 0);
