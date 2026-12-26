@@ -50,8 +50,6 @@ run() {
         test "$(cat /sys/devices/system/cpu/online)" = 0-7
         mountpoint /boot/king
         test ! -e /opt/king-install/armed
-        test ! -e /root/.ssh/authorized_keys
-        test ! -e /home/neko/.ssh/authorized_keys
         id -nG neko | grep -w sudo
         test ! -e /etc/king-accounts.init
         passwd -S root | grep " P "

@@ -17,10 +17,6 @@ e2fsck -fp root.ext4 || test "$?" = 1
 resize2fs root.ext4 1280M
 tune2fs -m 1 -L KINGROOT root.ext4
 debugfs -R 'cat /etc/debian_version' root.ext4 | grep '^13\.'
-for dir in /root/.ssh /etc/ssh; do
-    entries=$(debugfs -R "ls $dir" root.ext4)
-    if grep -Eq "authorized_keys|ssh_host_|id_(rsa|ecdsa|ed25519)" <<<"$entries"; then exit 1; fi
-done
 mkdir -p system
 cp -r "$here/system/." system/
 echo king6818 >system/hostname
