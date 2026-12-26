@@ -7,6 +7,7 @@
 #include <drm/gpu_scheduler.h>
 #include <linux/list.h>
 #include <linux/xarray.h>
+#include <linux/sched.h>
 
 struct lima_device;
 struct lima_vm;
@@ -19,6 +20,10 @@ struct lima_sched_error_task {
 
 struct lima_sched_task {
 	struct drm_sched_job base;
+
+	/* The scheduler detaches the entity when dequeuing a job. */
+	char pname[TASK_COMM_LEN];
+	pid_t pid;
 
 	struct lima_vm *vm;
 	void *frame;

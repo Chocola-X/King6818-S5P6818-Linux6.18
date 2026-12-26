@@ -339,6 +339,9 @@ int lima_gem_submit(struct drm_file *file, struct lima_submit *submit)
 	if (err)
 		goto err_out0;
 
+	memcpy(submit->task->pname, submit->ctx->pname, sizeof(submit->task->pname));
+	submit->task->pid = submit->ctx->pid;
+
 	err = lima_sched_task_init(
 		submit->task, submit->ctx->context + submit->pipe,
 		bos, submit->nr_bos, vm, file->client_id);
