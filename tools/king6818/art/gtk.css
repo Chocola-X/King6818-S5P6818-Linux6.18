@@ -1,0 +1,23 @@
+/* GTK 3. Only the panel surface is translucent, never its children. */
+.xfce4-panel.background {
+    background-image: none;
+    background-color: rgba(245, 184, 208, 0.85);
+    color: #49365f;
+    border: none;
+    box-shadow: none;
+}
+.xfce4-panel button, .xfce4-panel label {
+    color: #49365f;
+    text-shadow: none;
+}
+.xfce4-panel button:hover { background: #ffebf4; }
+.xfce4-panel button:checked, .xfce4-panel button:active { background: #c8b6e2; }
+headerbar, #login_window {
+    background: #e7daf6;
+    color: #49365f;
+    box-shadow: none;
+}
+selection, treeview.view:selected, iconview.view:selected {
+    background-color: #f5b8d0;
+    color: #49365f;
+}

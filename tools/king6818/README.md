@@ -6,7 +6,9 @@
 
 `debian13`、`alpine325`、`alma9` 分别对应 Debian 13、Alpine 3.25、AlmaLinux 9。每个平台提供 `minimal` 命令行版与 `desktop` 桌面版。压缩包上限 1,900,000,000 字节，安装后的文件系统会更大。每个包都支持下面两种模式。
 
-桌面版使用 LightDM 和 Xfce，选择 neko 登录。提供浏览器、文件管理器、终端、文本编辑、图片查看、影音播放、中文拼音、网络和音量控制、可移动存储、截图和归档工具。AlmaLinux 使用 bluetoothctl，另两版附带 Blueman。桌面默认关闭合成，默认壁纸及登录背景来自 art/background.jpeg。
+桌面版使用 LightDM 和 Xfce，选择 neko 登录。提供浏览器、文件管理器、终端、文本编辑、图片查看、影音播放、中文拼音、网络和音量控制、可移动存储、截图和归档工具。AlmaLinux 使用 bluetoothctl，另两版附带 Blueman。默认壁纸及登录背景来自 art/background.jpeg。
+
+桌面首次登录时开启 Xfwm4 合成，关闭窗口阴影和 GTK 动画。粉色面板背景与深紫终端的不透明度为 85%，窗口装饰为 95%，普通应用内容保持不透明。GTK 3 配色可在 `~/.config/gtk-3.0/gtk.css` 修改。如果拖动窗口不够流畅，可执行 `xfconf-query -c xfwm4 -p /general/use_compositing -s false` 关闭合成。
 
 系统包管理器保留用户空间升级，排除发行版内核。请单独维护 KING6818 的内核安全更新。AlmaLinux 9 使用 EPEL 和 CRB，板级内核未启用 SELinux，系统也禁用 SELinux。Alpine 使用 OpenRC，其余使用 systemd。
 

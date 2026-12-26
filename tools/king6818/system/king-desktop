@@ -5,7 +5,24 @@ flag="$HOME/.config/king6818-xfce"
 [ ! -e "$flag" ] || exit 0
 mkdir -p "$HOME/.config"
 gsettings set org.freedesktop.ibus.general preload-engines "['xkb:us::eng', 'libpinyin']"
-xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false
+# Preserve full opacity for clients, including during moves and resizes.
+setting() {
+    xfconf-query -c "$1" -p "$2" -n -t "$3" -s "$4" || exit 1
+}
+if [ -f /usr/share/themes/King-Sakura/xfwm4/themerc ]; then
+    setting xfwm4 /general/theme string King-Sakura
+fi
+for shadow in dock frame popup; do
+    setting xfwm4 "/general/show_${shadow}_shadow" bool false
+done
+setting xfwm4 /general/frame_opacity int 95
+setting xfwm4 /general/use_compositing bool true
+setting xsettings /Net/EnableAnimations bool false
+setting xfce4-terminal /color-use-theme bool false
+setting xfce4-terminal /color-background string '#302340'
+setting xfce4-terminal /color-foreground string '#fff2fa'
+setting xfce4-terminal /background-mode string TERMINAL_BACKGROUND_TRANSPARENT
+setting xfce4-terminal /background-darkness double 0.85
 xfconf-query -c thunar -p /misc-volume-management -n -t bool -s true
 for opt in automount-drives automount-media autobrowse; do
     xfconf-query -c thunar-volman -p "/$opt/enabled" -n -t bool -s true

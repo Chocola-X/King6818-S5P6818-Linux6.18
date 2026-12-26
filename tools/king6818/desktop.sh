@@ -5,6 +5,40 @@ mkdir -p /etc/lightdm/lightdm.conf.d /etc/X11/xorg.conf.d /usr/share/backgrounds
     /var/lib/lightdm /etc/xdg/autostart /etc/profile.d
 install -m644 /king/art/background.jpeg /usr/share/backgrounds/king6818.jpeg
 install -m755 /king/system/xorg-prepare /king/system/king-desktop /usr/local/sbin/
+# Reuse the distro's button artwork and recolor its symbolic XPM palette.
+theme=/usr/share/themes/King-Sakura/xfwm4
+if [[ -f /usr/share/themes/Default/xfwm4/themerc ]]; then
+    mkdir -p "$theme"
+    cp -r /usr/share/themes/Default/xfwm4/. "$theme/"
+    sed -i '/^\(in\)\?active_text_color=/d' "$theme/themerc"
+    cat >>"$theme/themerc" <<'END'
+
+active_color_2=#e7daf6
+active_mid_2=#c8b6e2
+active_hilight_2=#fff8fc
+active_text_color=#49365f
+inactive_color_2=#fff8fc
+inactive_mid_2=#eee5f4
+inactive_text_color=#685d76
+END
+fi
+for home in /etc/skel /home/neko /var/lib/lightdm; do
+    install -Dm644 /king/art/gtk.css "$home/.config/gtk-3.0/gtk.css"
+done
+# Pre-1.1 terminals use terminalrc instead of the Xfconf channel.
+if ! grep -aq 'xfconf_channel_get' /usr/bin/xfce4-terminal; then
+    mkdir -p /etc/skel/.config/xfce4/terminal /home/neko/.config/xfce4/terminal
+    cat >/etc/skel/.config/xfce4/terminal/terminalrc <<'END'
+[Configuration]
+ColorUseTheme=FALSE
+ColorBackground=#302340
+ColorForeground=#fff2fa
+BackgroundMode=TERMINAL_BACKGROUND_TRANSPARENT
+BackgroundDarkness=0.85
+END
+    cp /etc/skel/.config/xfce4/terminal/terminalrc /home/neko/.config/xfce4/terminal/
+fi
+chown -R neko: /home/neko/.config
 greeter=$(find /usr/share/xgreeters -name '*gtk*.desktop' -print -quit)
 session=$(find /usr/share/xsessions -iname 'xfce*.desktop' -print -quit)
 test -n "$greeter" && test -n "$session" || exit 1
