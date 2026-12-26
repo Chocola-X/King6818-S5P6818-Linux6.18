@@ -1,0 +1,8 @@
+[Unit]
+Description=Select the KING6818 HDMI DRM device
+Before=lightdm.service display-manager.service
+After=king-cpus.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/xorg-prepare

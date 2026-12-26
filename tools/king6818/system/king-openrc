@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+depend() {
+    need localmount
+    after udev
+    before lightdm
+}
+start() {
+    /usr/local/sbin/king-start || return 1
+    /usr/local/sbin/king-zram || ewarn "No zram"
+    if [ -x /usr/local/sbin/xorg-prepare ]; then /usr/local/sbin/xorg-prepare; fi
+    if [ -f /opt/king-install/armed ]; then
+        /bin/bash /opt/king-install/install-emmc.sh || return 1
+    fi
+}
+stop() {
+    if [ -d /sys/devices/system/cpu/cpufreq/policy0 ]; then /usr/local/sbin/king-pll-stop; fi
+}

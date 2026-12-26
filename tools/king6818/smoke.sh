@@ -3,7 +3,9 @@
 # Run the packaged writer in an isolated VM. No host block devices or sudo.
 set -euo pipefail
 cd "$1"
-name=king6818-debian13-minimal-arm64
+distro=${2:?distro}
+profile=${3:?profile}
+name=king6818-$distro-$profile-arm64
 (cd dist; sha256sum -c SHA256SUMS)
 check=$(mktemp -d check.XXXXXX)
 tar xzf "dist/$name.tar.gz" -C "$check"
@@ -12,19 +14,22 @@ cd "$check"
 printf '%s\n' '#!/bin/sh' 'echo www.nekopara.uk' >askpass
 chmod 700 askpass
 export SSH_ASKPASS=$PWD/askpass SSH_ASKPASS_REQUIRE=force DISPLAY=:0
-xz -dc "$name/root.ext4.xz" >seed
+root_bytes=$(xz --robot -l "$name/root.ext4.xz" | awk '$1 == "totals" {print $5}')
 
-truncate -s 2G system
+truncate -s "$((root_bytes+67108864))" system
 sfdisk system <<END
 label: dos
 label-id: 0x68181301
 start=8192, size=65536, type=83
 start=73728, type=83
 END
-dd if=seed of=system bs=1M seek=36 conv=notrunc,sparse status=none
+xz -dc "$name/root.ext4.xz" | dd of=system bs=1M seek=36 conv=notrunc,sparse status=none
 xz -dc "$name/sd.boot.xz" | dd of=system bs=1M seek=4 conv=notrunc,sparse status=none
-mkfs.ext4 -q -F -d "$name" payload 768M
-truncate -s 3G target
+# Exercise the common destructive writer once per matrix on virtual devices only.
+if [[ $distro-$profile == debian13-minimal ]]; then
+    mkfs.ext4 -q -F -d "$name" payload 2304M
+    truncate -s "$((root_bytes+3221225472))" target
+fi
 port=${PORT:-16939}
 run() {
     local id=$1
@@ -50,26 +55,34 @@ run() {
     user=neko remote 'echo www.nekopara.uk | sudo -S true'
     remote 'set -e
         uname -r
-        grep "^13[.]" /etc/debian_version
+        cat /etc/os-release
         test "$(cat /sys/devices/system/cpu/online)" = 0-7
         mountpoint /boot/king
         test ! -e /opt/king-install/armed
-        id -nG neko | grep -w sudo
-        test ! -e /etc/king-accounts.init
-        passwd -S root | grep " P "
+        id -nG neko | grep -Ew "sudo|wheel"
         test -e /lib/modules/$(uname -r)/king6818-cpufreq.ko'
+    if [[ $profile == desktop ]]; then
+        remote 'test -s /usr/share/backgrounds/king6818.jpeg && command -v startxfce4 && command -v lightdm'
+    else
+        remote 'test ! -e /usr/share/backgrounds/king6818.jpeg'
+    fi
 }
 remote() {
     ssh -F /dev/null -o PubkeyAuthentication=no -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1 -o ConnectTimeout=5 -o UserKnownHostsFile=/dev/null \
         -o StrictHostKeyChecking=no -p "$port" "${user:-root}@127.0.0.1" "$@"
 }
 stop() {
-    remote 'sync; systemctl --no-block poweroff' || :
+    remote 'sync; if command -v systemctl >/dev/null; then systemctl --no-block poweroff; else poweroff; fi' || :
     for i in {1..60}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
     if kill -0 "$pid" 2>/dev/null; then return 1; fi
     wait "$pid"
     trap - EXIT
 }
+if [[ $distro-$profile != debian13-minimal ]]; then
+    run 68181301 system
+    stop
+    exit 0
+fi
 run 68181301 system -drive file=target,if=none,format=raw,id=dest -device virtio-blk-device,drive=dest,serial=kingdest \
     -drive file=payload,if=none,format=raw,readonly=on,id=src -device virtio-blk-device,drive=src,serial=kingsrc
 remote 'bash -se' <<'END'

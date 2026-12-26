@@ -4,7 +4,7 @@ for n in $(seq 1 40); do
     test -n "$addr" && break
     sleep 1
 done
-msg="KING6818  Debian $(cat /etc/debian_version)  $(uname -r)  CPU $(cat /sys/devices/system/cpu/online)  eth0 ${addr:-no-DHCP-lease}"
+msg="KING6818  $(. /etc/os-release; echo "$PRETTY_NAME")  $(uname -r)  CPU $(cat /sys/devices/system/cpu/online)  eth0 ${addr:-no-DHCP-lease}"
 echo "$msg"
 echo "$msg" >/run/king-status
 if [ -c /dev/tty1 ]; then printf '\n%s\n' "$msg" >/dev/tty1 || :; fi

@@ -17,4 +17,19 @@ rev=$(git -C "$work/uboot" rev-parse HEAD)
 for mode in sd emmc; do
     KING_REV=$rev "$work/uboot/king6818/build.sh" "$mode" "$work/fw/$mode"
 done
-"$here/package.sh" "$work"
+cd "$work"
+ver=$(cat linux/include/config/kernel.release)
+mods=stage/lib/modules/$ver
+mkdir -p "$mods"
+while read -r obj; do
+    ko=linux/${obj%.o}.ko
+    test "$(modinfo -F vermagic "$ko" | cut -d' ' -f1)" = "$ver"
+    cp "$ko" "$mods/"
+    basename "$ko"
+done <linux/modules.order >"$mods/modules.order"
+cp linux/modules.builtin{,.modinfo} "$mods/"
+depmod -b stage "$ver"
+grep -q 's5p6818_tmu' "$mods/modules.alias"
+python3 "$here/../../drivers/media/platform/chips-media/coda/s5p6818-fw.py" coda.bin
+tar cf shared.tar fw/{sd,emmc} stage/lib/modules coda.bin linux/include/config/kernel.release \
+    linux/arch/arm64/boot/{Image,Image.gz,dts/nexell/s5p6818-king6818-{sd,emmc}.dtb}

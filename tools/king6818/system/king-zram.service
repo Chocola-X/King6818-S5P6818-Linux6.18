@@ -1,0 +1,8 @@
+[Unit]
+Description=KING6818 compressed swap
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/king-zram
+RemainAfterExit=yes

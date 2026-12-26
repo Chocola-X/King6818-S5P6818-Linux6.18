@@ -13,7 +13,7 @@ idle() {
 }
 preflight() {
     local tool size
-    for tool in awk stat grep lsblk blockdev sfdisk xz sha256sum cmp dd blkid e2fsck tune2fs resize2fs mount umount mountpoint mktemp install sed sync; do
+    for tool in du cut awk stat grep lsblk blockdev sfdisk xz sha256sum cmp dd blkid e2fsck tune2fs resize2fs mount umount mountpoint mktemp install sed sync; do
         command -v "$tool" >/dev/null || die "Missing $tool"
     done
     [[ -b $dev && ! -e /sys/class/block/${dev##*/}/partition ]] || die 'Expected a whole disk'
@@ -24,7 +24,13 @@ preflight() {
     sha256sum -c SHA256SUMS
     test "$(stat -c%s "$target.fw")" = 4193792
     test "$(xz --robot -l "$target.boot.xz" | awk '$1 == "totals" { print $5 }')" = 33554432
-    test "$(xz --robot -l root.ext4.xz | awk '$1 == "totals" { print $5 }')" = 1342177280
+    root_bytes=$(xz --robot -l root.ext4.xz | awk '$1 == "totals" { print $5 }')
+    [[ $root_bytes =~ ^[0-9]+$ ]] && (( root_bytes >= 268435456 && root_bytes % 4096 == 0 )) || die 'Bad root size'
+    local required=$((73728 + root_bytes/512 + 2048))
+    if [[ $target == sd && $mode == --emmc ]]; then
+        required=$((required + $(du -sk . | cut -f1)*2 + 262144))
+    fi
+    (( size >= required )) || die "Need at least $required sectors for this package"
     xz -t "$target.boot.xz" root.ext4.xz
 }
 write_system() {
@@ -53,7 +59,7 @@ END
     test "$(cat /sys/class/block/${boot##*/}/start)" = 8192
     test "$(blockdev --getsz "$boot")" = 65536
     test "$(cat /sys/class/block/${root##*/}/start)" = 73728
-    (( $(blockdev --getsz "$root") >= 2621440 ))
+    (( $(blockdev --getsz "$root") >= root_bytes/512 ))
     idle
     dd if="$target.fw" of="$dev" bs=512 seek=1 conv=notrunc,fsync status=none
     xz -dc "$target.boot.xz" >"$boot"
@@ -64,7 +70,7 @@ END
     blockdev --flushbufs "$dev"
     cmp -i 0:512 -n 4193792 "$target.fw" "$dev"
     xz -dc "$target.boot.xz" | cmp -n 33554432 - "$boot"
-    xz -dc root.ext4.xz | cmp -n 1342177280 - "$root"
+    xz -dc root.ext4.xz | cmp -n "$root_bytes" - "$root"
     e2fsck -fn "$boot"
     e2fsck -fn "$root"
     tune2fs -U random "$root"

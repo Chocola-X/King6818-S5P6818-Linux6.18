@@ -1,6 +1,6 @@
 [Unit]
 Description=Restore KING6818 PLL1 before system shutdown
-After=king-cpus.service systemd-modules-load.service systemd-networkd.service ssh.service
+After=king-cpus.service systemd-modules-load.service NetworkManager.service ssh.service sshd.service
 ConditionPathExists=/sys/firmware/devicetree/base/soc/cpufreq@c0010000
 
 [Service]

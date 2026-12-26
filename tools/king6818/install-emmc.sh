@@ -24,4 +24,4 @@ write_system
 echo 'eMMC verified. Power off, remove the SD card, then power on.'
 touch complete
 sync
-systemctl --no-block poweroff
+if command -v systemctl >/dev/null; then systemctl --no-block poweroff; else poweroff; fi

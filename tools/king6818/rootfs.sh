@@ -1,74 +1,50 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Called in the build directory. Use only relative paths in debugfs commands.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
-export LC_ALL=C
-f=debian-13-genericcloud-arm64.tar.xz
-if [[ ! -s $f ]]; then
-    curl -fL --retry 3 https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-arm64-20261217-2695.tar.xz -o "$f.tmp"
-    mv "$f.tmp" "$f"
+case "$DISTRO" in
+    debian13) base=debian:13-slim ;;
+    alpine325) base=alpine:3.25 ;;
+    alma9) base=almalinux:9 ;;
+    *) exit 2 ;;
+esac
+[[ $PROFILE == minimal || $PROFILE == desktop ]]
+docker pull --platform linux/arm64 "$base"
+docker image inspect --format '{{index .RepoDigests 0}}' "$base" >base.version
+if [[ $DISTRO == alma9 ]]; then
+    # The EL9 linux-firmware RPM alone is over 700 MB. Only ship the board files.
+    curl -fLsS --retry 3 https://deb.debian.org/debian/pool/non-free-firmware/f/firmware-nonfree/firmware-realtek_20250410-2_all.deb -o rtl.deb
+    echo '925755a9b0891c7dc39bbb73d28ab8f7193d37303b5022e8bc9d458b9b4aaa4e  rtl.deb' | sha256sum -c -
+    dpkg-deb -x rtl.deb rtl
+    mkdir -p stage/realtek/{rtlwifi,rtl_bt}
+    cp rtl/usr/lib/firmware/rtl_bt/rtl8723b_fw.bin stage/realtek/rtl_bt/
+    cp rtl/usr/lib/firmware/rtlwifi/rtl8723bu*.bin stage/realtek/rtlwifi/
+    cp rtl/usr/share/doc/firmware-realtek/copyright stage/realtek/
+    echo 'firmware-realtek=20250410-2' >>base.version
 fi
-sha512sum -c "$here/trixie.sha512"
-tar xf "$f" disk.raw
-dd if=disk.raw of=root.ext4 bs=1M skip=128 count=2943 conv=sparse status=none
-unlink disk.raw
-e2fsck -fp root.ext4 || test "$?" = 1
-resize2fs root.ext4 1280M
-tune2fs -m 1 -L KINGROOT root.ext4
-debugfs -R 'cat /etc/debian_version' root.ext4 | grep '^13\.'
-mkdir -p system
-cp -r "$here/system/." system/
-echo king6818 >system/hostname
-printf '127.0.0.1 localhost\n127.0.1.1 king6818\n::1 localhost ip6-localhost ip6-loopback\n' >system/hosts
-ver=$(cat linux/include/config/kernel.release)
-mods=stage/lib/modules/$ver
-mkdir -p "$mods"
-while read -r obj; do
-    ko=linux/${obj%.o}.ko
-    test "$(modinfo -F vermagic "$ko" | cut -d' ' -f1)" = "$ver"
-    cp "$ko" "$mods/"
-    basename "$ko"
-done <linux/modules.order >"$mods/modules.order"
-cp linux/modules.builtin{,.modinfo} "$mods/"
-depmod -b stage "$ver"
-grep -q 's5p6818_tmu' "$mods/modules.alias"
-python3 "$here/../../drivers/media/platform/chips-media/coda/s5p6818-fw.py" coda.bin
-put() {
-    printf 'write %s %s\nset_inode_field %s mode 0100%s\n' "$1" "$2" "$2" "${3:-644}"
-}
-{
-    for d in /boot/king /etc/fastfetch /etc/systemd/sleep.conf.d /usr/lib/firmware /usr/lib/firmware/nexell "/usr/lib/modules/$ver"; do
-        if ! debugfs -R "stat $d" root.ext4 2>/dev/null | grep 'Type: directory' >/dev/null; then
-            printf 'mkdir %s\nset_inode_field %s mode 040755\n' "$d" "$d"
-        fi
-    done
-    for file in fstab hosts hostname ssh/sshd_config; do
-        echo "rm /etc/$file"
-        put "system/${file##*/}" "/etc/$file"
-    done
-    put /dev/null /etc/cloud/cloud-init.disabled
-    put system/king-accounts.init /etc/king-accounts.init 600
-    put system/00-king.network /etc/systemd/network/00-king.network
-    put system/king-sleep.conf /etc/systemd/sleep.conf.d/king6818.conf
-    put system/fastfetch.jsonc /etc/fastfetch/config.jsonc
-    put coda.bin /usr/lib/firmware/nexell/s5p6818-coda960.bin
-    for file in "$mods"/*; do put "$file" "/usr/lib/modules/$ver/${file##*/}"; done
-    for file in king-online king-start king-status king-pll-stop; do
-        put "system/$file" "/usr/local/sbin/$file" 755
-    done
-    for file in system/*.service; do
-        name=${file##*/}
-        unit=/etc/systemd/system/$name
-        put "$file" "$unit"
-        target=multi-user
-        if [[ $name == king-cpus.service ]]; then target=sysinit; fi
-        echo "symlink /etc/systemd/system/$target.target.wants/$name $unit"
-    done
-    for name in grub-common systemd-networkd-wait-online; do
-        echo "symlink /etc/systemd/system/$name.service /dev/null"
-    done
-} >edit
-debugfs -w -f edit root.ext4 >edit.log 2>edit.err
-if tail -n +2 edit.err | grep .; then exit 1; fi
+id=$(docker create --platform linux/arm64 -e DISTRO -e PROFILE \
+    -v "$here:/king:ro" -v "$PWD/stage:/board:ro" -v "$PWD/coda.bin:/coda.bin:ro" \
+    "$base" /bin/sh /king/provision.sh)
+trap 'docker rm -v "$id" >/dev/null' EXIT
+docker start -a "$id"
+test "$(docker inspect --format '{{.State.ExitCode}}' "$id")" = 0
+sudo mkdir tree
+docker export "$id" | sudo tar --numeric-owner --xattrs -xpf - -C tree
+sudo tee tree/etc/hosts >/dev/null <<'END'
+127.0.0.1 localhost
+127.0.1.1 king6818
+::1 localhost ip6-localhost ip6-loopback
+END
+echo king6818 | sudo tee tree/etc/hostname >/dev/null
+if [[ -L tree/etc/resolv.conf ]]; then sudo unlink tree/etc/resolv.conf; fi
+sudo truncate -s0 tree/etc/resolv.conf
+if [[ $PROFILE == desktop ]]; then
+    sudo cmp "$here/art/background.jpeg" tree/usr/share/backgrounds/king6818.jpeg
+fi
+# Reserve inode/metadata space and room for the first boot. The writer grows it.
+mib=$(sudo du -sm tree | cut -f1)
+size=$(( (mib*12/10 + 384 + 63) / 64 * 64 ))
+truncate -s "${size}M" root.ext4
+sudo mkfs.ext4 -q -F -m 1 -L KINGROOT -d tree root.ext4
+sudo find tree -xdev -depth -delete
 e2fsck -fn root.ext4

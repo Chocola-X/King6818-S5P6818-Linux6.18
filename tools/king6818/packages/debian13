@@ -1,0 +1,1 @@
+systemd-sysv udev dbus openssh-server sudo iproute2 iputils-ping network-manager wpasupplicant kmod fdisk util-linux e2fsprogs xz-utils ca-certificates curl nano procps alsa-utils bluez firmware-realtek iw wireless-regdb

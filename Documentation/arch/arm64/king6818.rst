@@ -164,26 +164,27 @@ output matches the KING Ubuntu BSP coda960_64 firmware and the tested
 board. Linux loads it separately at runtime. Check the firmware's
 redistribution terms before distributing images.
 
-Debian 13 minimal package
--------------------------
+Arm64 packages
+--------------
 
-The KING6818 workflow builds branch pushes and tags. Only pushed tags
-create releases after the VM checks. See tools/king6818/README.md for
-the destructive installation modes and public initial credentials.
-Use an isolated network until both passwords have been changed.
+Branch pushes and manual runs build artifacts. Tag pushes publish a single
+release after all six jobs pass. See tools/king6818/README.md for the
+destructive installation modes and public initial credentials.
 
-To reproduce a run, install the packages listed in the workflow on an
-x86-64 Linux host, then run as an unprivileged user from the kernel tree::
+The platform job uses an x86-64 runner to build Linux, modules and both
+U-Boot variants once. Transfer its shared.tar to each native arm64 runner.
+Use a fresh working directory per variant and install the dependencies
+listed in .github/workflows/king6818.yml. For example::
 
+    tools/king6818/build.sh /tmp/platform
+    # On the arm64 host with Docker and sudo:
     work=$(mktemp -d)
-    tools/king6818/build.sh "$work"
-    tools/king6818/smoke.sh "$work"
-    ls "$work/dist"
+    tar xf /tmp/platform/shared.tar -C "$work"
+    tools/king6818/package.sh "$work" debian13 desktop
+    tools/king6818/smoke.sh "$work" debian13 desktop
 
-The build resolves the U-Boot default branch once per run, records the
-actual commit in VERSIONS, and checks the Debian genericcloud arm64
-archive against trixie.sha512. No workstation SSH keys are used.
-The VM boots Linux directly and exercises the shared partition writer
-on virtual disks. Boot ROM, SD/MMC identity checks, automatic installation
-and final power-off still require board acceptance. Check redistribution
-rights for the prebuilt firmware before publishing tags.
+VERSIONS records both source revisions and the container image digest.
+Each job boots its SD filesystem in QEMU. Debian minimal also tests the
+shared disk writer and a second boot from the virtual eMMC. Boot ROM,
+physical SD/MMC checks, HDMI, desktop login and power-off need real board
+acceptance. Verify firmware redistribution rights before tagging.

@@ -1,0 +1,1 @@
+systemd systemd-udev dbus openssh-server sudo shadow-utils passwd iproute iputils NetworkManager NetworkManager-wifi wpa_supplicant kmod util-linux e2fsprogs xz ca-certificates diffutils nano procps-ng alsa-utils bluez iw wireless-regdb

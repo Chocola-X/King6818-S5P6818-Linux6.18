@@ -3,7 +3,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$1"
-name=king6818-debian13-minimal-arm64
+export DISTRO=${2:?distro} PROFILE=${3:?profile}
+name=king6818-$DISTRO-$PROFILE-arm64
 mkdir "$name" dist
 ver=$(cat linux/include/config/kernel.release)
 image=linux/arch/arm64/boot/Image
@@ -49,16 +50,21 @@ for mode in sd emmc; do
     xz -2 -T2 -c "$boot.ext4" >"$name/$mode.boot.xz"
 done
 "$here/rootfs.sh"
-xz -2 -T2 -c root.ext4 >"$name/root.ext4.xz"
+xz -6 -T2 -c root.ext4 >"$name/root.ext4.xz"
+unlink root.ext4
 cp "$here"/{flash.sh,write.sh,install-emmc.sh,README.md} "$name/"
 {
     echo "linux=$(git -C "$here" rev-parse HEAD)"
     echo "kernel=$ver"
     echo "uboot=$(cat fw/sd/uboot.commit)"
-    echo "debian=13-genericcloud-arm64-20261217-2695"
-    cat "$here/trixie.sha512"
+    echo "variant=$DISTRO-$PROFILE"
+    cat base.version
 } >"$name/VERSIONS"
 (cd "$name"; sha256sum *.sh *.fw *.xz README.md VERSIONS >SHA256SUMS)
 tar --owner=0 --group=0 -cf - "$name" | gzip -1 >"dist/$name.tar.gz"
+unlink "$name/root.ext4.xz"
+bytes=$(stat -c%s "dist/$name.tar.gz")
+echo "$name: $bytes bytes"
+(( bytes <= 1900000000 )) || { echo 'Archive exceeds 1.9 GB' >&2; exit 1; }
 cp "$name/VERSIONS" dist/
 (cd dist; sha256sum "$name.tar.gz" VERSIONS >SHA256SUMS)

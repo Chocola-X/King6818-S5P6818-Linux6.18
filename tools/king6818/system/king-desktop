@@ -1,0 +1,25 @@
+#!/bin/sh
+# Apply defaults only once per user. Let later wallpaper changes persist.
+ibus-daemon -drx
+flag="$HOME/.config/king6818-xfce"
+[ ! -e "$flag" ] || exit 0
+mkdir -p "$HOME/.config"
+gsettings set org.freedesktop.ibus.general preload-engines "['xkb:us::eng', 'libpinyin']"
+xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false
+xfconf-query -c thunar -p /misc-volume-management -n -t bool -s true
+for opt in automount-drives automount-media autobrowse; do
+    xfconf-query -c thunar-volman -p "/$opt/enabled" -n -t bool -s true
+done
+for n in $(seq 1 20); do
+    monitors=$(xfconf-query -c xfce4-desktop -l | sed -n 's@^\(/backdrop/screen[^/]*/monitor[^/]*\)/.*@\1@p' | sort -u)
+    [ -z "$monitors" ] || break
+    sleep 1
+done
+for monitor in ${monitors:-/backdrop/screen0/monitorHDMI-1}; do
+    for workspace in 0 1 2 3; do
+        base=$monitor/workspace$workspace
+        xfconf-query -c xfce4-desktop -p "$base/last-image" -n -t string -s /usr/share/backgrounds/king6818.jpeg || exit 1
+        xfconf-query -c xfce4-desktop -p "$base/image-style" -n -t int -s 5
+    done
+done
+touch "$flag"

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Lima is render-only. Bind the X server to the card with the HDMI connector.
+set -eu
+modprobe s5p6818 || :
+modprobe lima || :
+n=0
+while [ "$n" -lt 25 ]; do
+    for port in /sys/class/drm/card*-HDMI-A-1; do
+        [ -e "$port/status" ] || continue
+        card=${port##*/}
+        dev=/dev/dri/${card%%-*}
+        [ -c "$dev" ] || continue
+        cat >/etc/X11/xorg.conf.d/20-king6818.conf <<CFG
+Section "ServerFlags"
+    Option "AutoAddGPU" "false"
+EndSection
+Section "Device"
+    Identifier "KING HDMI"
+    Driver "modesetting"
+    Option "kmsdev" "$dev"
+    Option "AccelMethod" "glamor"
+    Option "ShadowFB" "false"
+    Option "SWcursor" "true"
+    Option "PageFlip" "false"
+EndSection
+CFG
+        exit 0
+    done
+    n=$((n+1))
+    sleep 1
+done
+echo 'No HDMI DRM card, leaving Xorg auto-detection enabled' >&2
