@@ -4,6 +4,7 @@
 #include <linux/interrupt.h>
 #include <linux/iopoll.h>
 #include <linux/device.h>
+#include <linux/dma-mapping.h>
 
 #include "lima_device.h"
 #include "lima_mmu.h"
@@ -40,10 +41,11 @@ static irqreturn_t lima_mmu_irq_handler(int irq, void *data)
 
 	if (status & LIMA_MMU_INT_PAGE_FAULT) {
 		u32 fault = mmu_read(LIMA_MMU_PAGE_FAULT_ADDR);
+		u32 info = mmu_read(LIMA_MMU_STATUS);
 
 		dev_err(dev->dev, "%s page fault at 0x%x from bus id %d of type %s\n",
-			lima_ip_name(ip), fault, LIMA_MMU_STATUS_BUS_ID(status),
-			status & LIMA_MMU_STATUS_PAGE_FAULT_IS_WRITE ? "write" : "read");
+			lima_ip_name(ip), fault, LIMA_MMU_STATUS_BUS_ID(info),
+			info & LIMA_MMU_STATUS_PAGE_FAULT_IS_WRITE ? "write" : "read");
 	}
 
 	if (status & LIMA_MMU_INT_READ_BUS_ERROR)
