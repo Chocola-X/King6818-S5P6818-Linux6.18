@@ -105,6 +105,12 @@ else
     enable sysinit king-cpus
     enable multi-user king-hostkey
     if [ "$DISTRO" = alma9 ]; then
+        # EL9's container image can omit the remount job. Both U-Boot and
+        # QEMU start with ro. Let the native unit run after root fsck.
+        systemctl --root=/ unmask systemd-remount-fs.service
+        enable local-fs systemd-remount-fs
+        test -x /usr/lib/systemd/systemd-remount-fs
+        test -L /etc/systemd/system/local-fs.target.wants/systemd-remount-fs.service
         # Use the same first-boot generator as Debian. EL's template discards
         # ssh-keygen stderr and would otherwise race our generator.
         systemctl --root=/ mask sshd-keygen@.service
