@@ -1,0 +1,13 @@
+[Unit]
+Description=KING6818 one-shot eMMC installation
+ConditionPathExists=/opt/king-install/armed
+After=local-fs.target king-cpus.service king-pll.service
+RequiresMountsFor=/boot/king
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/king-install
+ExecStart=/bin/bash ./install-emmc.sh
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=30min

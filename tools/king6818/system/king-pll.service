@@ -1,0 +1,14 @@
+[Unit]
+Description=Restore KING6818 PLL1 before system shutdown
+After=king-cpus.service systemd-modules-load.service systemd-networkd.service ssh.service
+ConditionPathExists=/sys/firmware/devicetree/base/soc/cpufreq@c0010000
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/local/sbin/king-pll-stop
+TimeoutStopSec=5s
+
+[Install]
+WantedBy=multi-user.target

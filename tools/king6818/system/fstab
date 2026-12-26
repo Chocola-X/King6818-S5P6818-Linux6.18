@@ -1,0 +1,2 @@
+PARTUUID=68181301-02 / ext4 defaults,noatime,errors=remount-ro 0 1
+PARTUUID=68181301-01 /boot/king ext4 rw,nofail,nodev,nosuid,noexec 0 0

@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    4) cores="1 2 3";;
+    8) cores="1 2 3 4 5 6 7";;
+    *) exit 2;;
+esac
+cd /sys/devices/system/cpu
+for i in $cores; do
+    if [ "$(cat cpu$i/online)" = 0 ]; then
+        echo "Starting CPU$i"
+        echo 1 >cpu$i/online
+    fi
+done
+cat online
+test "$(cat online)" = "0-$(($1-1))"

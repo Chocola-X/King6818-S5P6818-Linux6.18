@@ -1,0 +1,8 @@
+[Match]
+Name=eth0
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=no
+LinkLocalAddressing=ipv6
+[DHCPv4]
+ClientIdentifier=mac

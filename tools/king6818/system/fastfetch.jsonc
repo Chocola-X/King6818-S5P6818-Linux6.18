@@ -1,0 +1,10 @@
+{
+  "modules": [
+    "title", "separator", "os", "host", "kernel", "uptime", "packages",
+    "shell", "display", "de", "wm", "wmtheme", "theme", "icons", "font",
+    "cursor", "terminal", "terminalfont",
+    { "type": "cpu", "format": "{vendor} S5P6818 ({cores-logical}){?freq-max} @ {freq-max}{?}" },
+    "gpu", "memory", "swap", "disk", "localip", "battery", "poweradapter",
+    "locale", "break", "colors"
+  ]
+}

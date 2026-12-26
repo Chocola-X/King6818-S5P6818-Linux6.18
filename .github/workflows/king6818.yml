@@ -1,0 +1,61 @@
+name: KING6818 Debian 13 minimal
+
+on:
+  push:
+    branches: ['**']
+    tags: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cross toolchain, filesystem and VM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git bc bison flex pkg-config gcc-aarch64-linux-gnu \
+            binutils-aarch64-linux-gnu libssl-dev libelf-dev device-tree-compiler \
+            python3 imagemagick kmod e2fsprogs fdisk util-linux xz-utils curl \
+            openssh-client qemu-system-arm
+      - name: Build Linux, latest U-Boot and Debian arm64
+        run: ./tools/king6818/build.sh "$RUNNER_TEMP/king"
+      - name: Check archive, virtual disk writes, resize and SSH boots
+        run: ./tools/king6818/smoke.sh "$RUNNER_TEMP/king"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: king6818-debian13-minimal
+          path: ${{ runner.temp }}/king/dist/
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: king6818-debian13-minimal
+          path: dist
+      - name: Publish tested files
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "KING6818 Debian 13 minimal · $TAG" \
+            --notes 'ARM64 2 GiB. Read README.md inside the archive. --emmc automatically erases eMMC on boot. Public initial password for root and neko is www.nekopara.uk. Use an isolated network and change both immediately.' \
+            king6818-debian13-minimal-arm64.tar.gz SHA256SUMS VERSIONS

@@ -1,0 +1,7 @@
+[Unit]
+Description=Show KING6818 boot state on the local console
+After=systemd-networkd.service ssh.service king-pll.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/king-status

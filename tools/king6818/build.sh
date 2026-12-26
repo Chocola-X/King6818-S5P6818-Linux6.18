@@ -1,0 +1,20 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(realpath -m "${1:?provide a clean workspace outside the source tree}")
+mkdir -p "$work"
+cd "$here/../.."
+export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- JOBS=${JOBS:-$(nproc)}
+source scripts/king6818-build.env
+o=$work/linux
+make O="$o" king6818_defconfig
+make O="$o" -j"$JOBS" Image modules nexell/s5p6818-king6818-{sd,emmc}.dtb
+git init -q "$work/uboot"
+git -C "$work/uboot" fetch --depth=1 https://github.com/Chocola-X/King6818-S5P6818-U-Boot.git HEAD
+git -C "$work/uboot" checkout --detach FETCH_HEAD
+rev=$(git -C "$work/uboot" rev-parse HEAD)
+for mode in sd emmc; do
+    KING_REV=$rev "$work/uboot/king6818/build.sh" "$mode" "$work/fw/$mode"
+done
+"$here/package.sh" "$work"

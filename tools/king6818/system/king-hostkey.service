@@ -1,0 +1,9 @@
+[Unit]
+Description=Create a device-specific SSH host key
+Before=ssh.service ssh.socket
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -q -A
+RemainAfterExit=yes

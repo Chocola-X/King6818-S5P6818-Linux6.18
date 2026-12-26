@@ -1,0 +1,23 @@
+#!/bin/sh
+# Return PLL1 to the SD firmware frequency before device shutdown.
+set -eu
+cd /sys/devices/system/cpu/cpufreq/policy0
+test "$(cat scaling_driver)" = king6818
+echo userspace >scaling_governor
+# Preserve any lower thermal cap. Never raise a hot CPU to the boot rate.
+limit=$(cat scaling_max_freq)
+target=800000
+if [ "$limit" -lt "$target" ]; then target=$limit; fi
+echo "$target" >scaling_setspeed
+actual=$(cat cpuinfo_cur_freq)
+echo "KING6818 shutdown PLL1 $actual kHz"
+test "$actual" -le "$target"
+if [ -f ../boost ] && [ "$(cat ../boost)" = 1 ]; then
+    echo 0 >../boost
+fi
+rail=/sys/bus/platform/devices/c0010000.cpufreq/dcdc2_mv
+if [ -r "$rail" ]; then
+    mv=$(cat "$rail")
+    echo "KING6818 shutdown DCDC2 $mv mV"
+    test "$mv" = 1200
+fi

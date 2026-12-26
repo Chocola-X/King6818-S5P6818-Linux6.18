@@ -163,3 +163,27 @@ both the input and the 253952-byte output against fixed hashes. The
 output matches the KING Ubuntu BSP coda960_64 firmware and the tested
 board. Linux loads it separately at runtime. Check the firmware's
 redistribution terms before distributing images.
+
+Debian 13 minimal package
+-------------------------
+
+The KING6818 workflow builds branch pushes and tags. Only pushed tags
+create releases after the VM checks. See tools/king6818/README.md for
+the destructive installation modes and public initial credentials.
+Use an isolated network until both passwords have been changed.
+
+To reproduce a run, install the packages listed in the workflow on an
+x86-64 Linux host, then run as an unprivileged user from the kernel tree::
+
+    work=$(mktemp -d)
+    tools/king6818/build.sh "$work"
+    tools/king6818/smoke.sh "$work"
+    ls "$work/dist"
+
+The build resolves the U-Boot default branch once per run, records the
+actual commit in VERSIONS, and checks the Debian genericcloud arm64
+archive against trixie.sha512. No workstation SSH keys are used.
+The VM boots Linux directly and exercises the shared partition writer
+on virtual disks. Boot ROM, SD/MMC identity checks, automatic installation
+and final power-off still require board acceptance. Check redistribution
+rights for the prebuilt firmware before publishing tags.
