@@ -18,10 +18,10 @@ truncate -s 2G system
 sfdisk system <<END
 label: dos
 label-id: 0x68181301
-start=8192, size=262144, type=83
-start=270336, type=83
+start=8192, size=65536, type=83
+start=73728, type=83
 END
-dd if=seed of=system bs=1M seek=132 conv=notrunc,sparse status=none
+dd if=seed of=system bs=1M seek=36 conv=notrunc,sparse status=none
 xz -dc "$name/sd.boot.xz" | dd of=system bs=1M seek=4 conv=notrunc,sparse status=none
 mkfs.ext4 -q -F -d "$name" payload 768M
 truncate -s 3G target
@@ -30,8 +30,12 @@ run() {
     local id=$1
     boot=$2
     shift 2
+    # Exercise the kernel actually stored in each virtual boot partition.
+    dd if="$boot" of=boot.ext4 bs=1M skip=4 count=32 status=none
+    debugfs -R 'cat /Image.gz' boot.ext4 | gzip -dc >Image
+    cmp Image ../linux/arch/arm64/boot/Image
     qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a53 -smp 8 -m 1956 -nographic -no-reboot \
-        -kernel ../linux/arch/arm64/boot/Image \
+        -kernel Image \
         -append "console=ttyAMA0 root=PARTUUID=$id-02 rootwait ro maxcpus=1 net.ifnames=0 panic=5" \
         -drive file="$boot",if=none,format=raw,id=os -device virtio-blk-device,drive=os \
         -netdev user,id=net,hostfwd=tcp:127.0.0.1:$port-:22 -device virtio-net-device,netdev=net \

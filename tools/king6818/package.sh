@@ -8,6 +8,9 @@ mkdir "$name" dist
 ver=$(cat linux/include/config/kernel.release)
 image=linux/arch/arm64/boot/Image
 grep -aFq "Linux version $ver (Chocola@Nekopara.uk)" "$image"
+# Must match the staging and unpack limits of U-Boot kingload.
+test "$(stat -c%s "$image.gz")" -le $((16*1024*1024))
+test "$(stat -c%s "$image")" -le $((32*1024*1024))
 cmp fw/{sd,emmc}/uboot.commit
 for mode in sd emmc; do
     fw=fw/$mode
@@ -16,17 +19,21 @@ for mode in sd emmc; do
     if [[ $mode == emmc ]]; then id=68181302; port=2; fi
     grep -aq "root=PARTUUID=$id-02 " "$fw/fip-nonsecure.img"
     test "$(od -An -tu1 -j80 -N1 "$fw/bl1-king6818-2g.bin")" -eq "$port"
+    grep -aFq "if kingload; then" "$fw/fip-nonsecure.img" || {
+        echo "U-Boot lacks KING6818 gzip support. Update U-Boot first." >&2
+        exit 1
+    }
     boot=boot-$mode
     mkdir -p "$boot"
-    cp "$image" "$fw"/boot/{logo.bmp,background.bmp,boot.ini} "$boot/"
+    cp "$image.gz" "$fw"/boot/{logo.bmp,background.bmp,boot.ini} "$boot/"
     cp "linux/arch/arm64/boot/dts/nexell/s5p6818-king6818-$mode.dtb" "$boot/king6818.dtb"
     test "$(fdtget "$boot/king6818.dtb" / model)" = KING6818
-    mkfs.ext4 -q -F -L KINGBOOT -O ^64bit,^metadata_csum,^metadata_csum_seed,^orphan_file,^has_journal -b 4096 -I 256 -d "$boot" "$boot.ext4" 128M
-    for file in Image king6818.dtb background.bmp logo.bmp boot.ini; do
+    mkfs.ext4 -q -F -L KINGBOOT -O ^64bit,^metadata_csum,^metadata_csum_seed,^orphan_file,^has_journal -b 4096 -I 256 -d "$boot" "$boot.ext4" 32M
+    for file in Image.gz king6818.dtb background.bmp logo.bmp boot.ini; do
         for field in uid gid; do echo "set_inode_field /$file $field 0"; done
     done | debugfs -w "$boot.ext4" >/dev/null
     e2fsck -fn "$boot.ext4"
-    debugfs -R 'cat /Image' "$boot.ext4" | cmp - "$image"
+    debugfs -R 'cat /Image.gz' "$boot.ext4" | gzip -dc | cmp - "$image"
     # Sector zero belongs to sfdisk. Firmware covers sectors 1..8191.
     file="$name/$mode.fw"
     : >"$file"

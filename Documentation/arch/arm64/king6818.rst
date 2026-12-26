@@ -12,7 +12,7 @@ Build from the kernel source directory with an AArch64 cross toolchain::
     export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
     . ./scripts/king6818-build.env
     make O=build king6818_defconfig
-    make O=build -j8 Image modules nexell/s5p6818-king6818-sd.dtb
+    make O=build -j8 Image.gz modules nexell/s5p6818-king6818-sd.dtb
 
 The board build environment fixes the release identity to
 ``6.18.68-king6818-nekopara.uk`` and ``Chocola@Nekopara.uk``. Both DTBs
@@ -21,10 +21,10 @@ report ``KING6818``. Keep the source revision in the release manifest.
 Both hosts use built-in clocks so either root can mount without initramfs.
 For the eMMC variant build the second DTB with the same configuration::
 
-    make O=build -j8 Image modules nexell/s5p6818-king6818-emmc.dtb
+    make O=build -j8 Image.gz modules nexell/s5p6818-king6818-emmc.dtb
 
 Use the matching modules and board firmware. Both U-Boot variants expect
-Image and king6818.dtb in partition 1. The SD build boots from SDHC0
+Image.gz and king6818.dtb in partition 1. The SD build boots from SDHC0
 (PARTUUID 68181301-02). The eMMC build boots from SDHC2 (68181302-02)
 and polls the removable SDHC0 slot. Both expose writable user areas.
 The eMMC hardware boot partitions retain the MMC core's default protection.
@@ -50,7 +50,7 @@ Restart and clock constraints
 Board resources
 ---------------
 
-Install matching Image, DTB and modules. The platform DT describes the
+Install matching kernel, DTB and modules. The platform DT describes the
 reset controller, the main GPIO banks and four I2C buses. Older board
 DTBs with private GPIO and reset resources are incompatible.
 

@@ -23,7 +23,7 @@ preflight() {
     idle
     sha256sum -c SHA256SUMS
     test "$(stat -c%s "$target.fw")" = 4193792
-    test "$(xz --robot -l "$target.boot.xz" | awk '$1 == "totals" { print $5 }')" = 134217728
+    test "$(xz --robot -l "$target.boot.xz" | awk '$1 == "totals" { print $5 }')" = 33554432
     test "$(xz --robot -l root.ext4.xz | awk '$1 == "totals" { print $5 }')" = 1342177280
     xz -t "$target.boot.xz" root.ext4.xz
 }
@@ -44,15 +44,15 @@ label: dos
 label-id: 0x$id
 unit: sectors
 
-start=8192, size=262144, type=83
-start=270336, type=83
+start=8192, size=65536, type=83
+start=73728, type=83
 END
     if command -v udevadm >/dev/null; then udevadm settle; fi
     for i in {1..20}; do [[ -b $boot && -b $root ]] && break; sleep 1; done
     [[ -b $boot && -b $root && $(blkid -p -s PTUUID -o value "$dev") == "$id" ]]
     test "$(cat /sys/class/block/${boot##*/}/start)" = 8192
-    test "$(blockdev --getsz "$boot")" = 262144
-    test "$(cat /sys/class/block/${root##*/}/start)" = 270336
+    test "$(blockdev --getsz "$boot")" = 65536
+    test "$(cat /sys/class/block/${root##*/}/start)" = 73728
     (( $(blockdev --getsz "$root") >= 2621440 ))
     idle
     dd if="$target.fw" of="$dev" bs=512 seek=1 conv=notrunc,fsync status=none
@@ -63,7 +63,7 @@ END
     blockdev --flushbufs "$root"
     blockdev --flushbufs "$dev"
     cmp -i 0:512 -n 4193792 "$target.fw" "$dev"
-    xz -dc "$target.boot.xz" | cmp -n 134217728 - "$boot"
+    xz -dc "$target.boot.xz" | cmp -n 33554432 - "$boot"
     xz -dc root.ext4.xz | cmp -n 1342177280 - "$root"
     e2fsck -fn "$boot"
     e2fsck -fn "$root"

@@ -9,7 +9,7 @@ export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- JOBS=${JOBS:-$(nproc)}
 source scripts/king6818-build.env
 o=$work/linux
 make O="$o" king6818_defconfig
-make O="$o" -j"$JOBS" Image modules nexell/s5p6818-king6818-{sd,emmc}.dtb
+make O="$o" -j"$JOBS" Image.gz modules nexell/s5p6818-king6818-{sd,emmc}.dtb
 git init -q "$work/uboot"
 git -C "$work/uboot" fetch --depth=1 https://github.com/Chocola-X/King6818-S5P6818-U-Boot.git HEAD
 git -C "$work/uboot" checkout --detach FETCH_HEAD
