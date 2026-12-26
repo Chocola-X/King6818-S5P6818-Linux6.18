@@ -16,7 +16,7 @@
 		#size-cells = <1>;
 		ranges;
 
-		/* Fixed scanout inherited from the SD U-Boot HDMI720P60 preset. */
+		/* Legacy 720p default. KING6818 U-Boot patches the live geometry. */
 		framebuffer@46000000 {
 			compatible = "simple-framebuffer";
 			reg = <0x46000000 0x384000>;

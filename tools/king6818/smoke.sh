@@ -93,6 +93,7 @@ source write.sh
 dev=$(realpath -e /dev/disk/by-id/virtio-kingdest)
 target=sd
 mode=--emmc
+resolution=720p
 preflight
 write_system
 mount -o ro "${dev}2" /media
@@ -100,10 +101,15 @@ test -s /media/opt/king-install/armed
 test "$(df -B1 --output=size /media | tail -1)" -gt 2200000000
 (cd /media/opt/king-install; sha256sum -c SHA256SUMS)
 umount /media
+mount -o ro "${dev}1" /media
+resolution=$(sed -n 's/^resolution=//p' /media/boot.ini)
+test "$resolution" = 720p
+umount /media
 target=emmc
 preflight
 write_system
 END
 stop
 run 68181302 target
+remote 'grep -Fxq resolution=720p /boot/king/boot.ini'
 stop

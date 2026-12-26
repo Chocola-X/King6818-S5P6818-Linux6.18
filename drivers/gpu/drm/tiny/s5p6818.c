@@ -14,6 +14,7 @@
 #include <linux/i2c.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 
@@ -158,6 +159,7 @@ struct nx_display {
 	bool audio_allowed;
 	u32 saved_clk;
 	u32 firmware_addr;
+	u32 boot_vic;
 	unsigned int width;
 	u32 pixel_clock;
 	u8 vic;
@@ -242,7 +244,8 @@ static int nx_get_modes(struct drm_connector *connector)
 	struct nx_display *nx = to_nx(connector->dev);
 	struct drm_display_mode *mode;
 	const struct drm_edid *edid;
-	bool missing, prefer_1080p;
+	bool missing, prefer_1080p, supported = false;
+	struct drm_display_mode *preferred = NULL;
 	int count, idx, i;
 
 	if (!drm_dev_enter(connector->dev, &idx))
@@ -255,9 +258,21 @@ static int nx_get_modes(struct drm_connector *connector)
 	drm_edid_free(edid);
 	count = drm_edid_connector_add_modes(connector);
 	list_for_each_entry(mode, &connector->probed_modes, head) {
-		if (nx_supported(nx, mode))
-			return count;
+		if (!nx_supported(nx, mode))
+			continue;
+		supported = true;
+		if (nx->boot_vic && drm_match_cea_mode(mode) == nx->boot_vic)
+			preferred = mode;
 	}
+
+	/* Only override the sink preference for an advertised, usable mode. */
+	if (preferred) {
+		list_for_each_entry(mode, &connector->probed_modes, head)
+			mode->type &= ~DRM_MODE_TYPE_PREFERRED;
+		preferred->type |= DRM_MODE_TYPE_PREFERRED;
+	}
+	if (supported)
+		return count;
 
 	/* Old DTs cannot latch new DPC timings. Keep the live mode only. */
 	if (!nx->can_switch)
@@ -265,7 +280,8 @@ static int nx_get_modes(struct drm_connector *connector)
 					       VIC_1080P60 : VIC_720P60, true);
 
 	/* A readable EDID must not gain an unadvertised 1080p mode. */
-	prefer_1080p = missing && fallback_1080p;
+	prefer_1080p = missing && (nx->boot_vic ? nx->boot_vic == VIC_1080P60 :
+				 fallback_1080p);
 	count += nx_add_fallback(connector, VIC_720P60, !prefer_1080p);
 	if (missing) {
 		count += nx_add_fallback(connector, VIC_1080P60, prefer_1080p);
@@ -985,6 +1001,9 @@ static int nx_probe(struct platform_device *pdev)
 	drm = &nx->drm;
 	connector = &nx->connector;
 	platform_set_drvdata(pdev, nx);
+	of_property_read_u32(of_chosen, "king,hdmi-vic", &nx->boot_vic);
+	if (nx->boot_vic != VIC_720P60 && nx->boot_vic != VIC_1080P60)
+		nx->boot_vic = 0;
 
 	node = of_parse_phandle(dev->of_node, "ddc-i2c-bus", 0);
 	if (!node)

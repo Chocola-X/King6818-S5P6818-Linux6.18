@@ -19,6 +19,10 @@ sudo ./flash.sh /dev/sdX --sd
 sudo ./flash.sh /dev/sdX --emmc
 ```
 
+两个命令均可追加 `--resolution 720p` 或 `--resolution 1080p`，默认 1080p60。例如 `sudo ./flash.sh /dev/sdX --sd --resolution 720p`。安装卡会将所选模式传给 eMMC。以后可修改实际启动盘的 `/boot/king/boot.ini` 中的 `resolution=1080p` 或 `resolution=720p`，保存并重启。文件请保持在 1024 字节以内。
+
+U-Boot 按该模式输出，Linux 在显示器支持时优先沿用。桌面保存的显示设置可能覆盖初始模式。显示器若不支持当前输出，可在另一台 Linux 电脑上挂载启动盘第一分区修改 boot.ini。
+
 核对设备和模式后按提示确认。制卡脚本不读取或写入个人 SSH 密钥。
 
 * `--sd` 从卡运行，制卡和启动不执行 eMMC 安装。首次启动生成独立 SSH 主机密钥。从路由器查看地址，使用 `ssh root@地址` 登录。

@@ -13,6 +13,7 @@ grep -Fxq king,king6818 < <(tr '\0' '\n' </sys/firmware/devicetree/base/compatib
 [[ $(findmnt -nro SOURCE /boot/king) == /dev/mmcblk0p1 && $(findmnt -nro PARTUUID /boot/king) == 68181301-01 ]]
 [[ $(cat /sys/block/mmcblk0/device/type) == SD ]]
 [[ $(cat /sys/block/mmcblk1/device/type) == MMC && $(cat /sys/block/mmcblk1/removable) == 0 ]]
+resolution=$(sed -n 's/^resolution=//p' /boot/king/boot.ini)
 target=emmc
 dev=/dev/mmcblk1
 preflight

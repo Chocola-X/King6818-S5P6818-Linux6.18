@@ -2,13 +2,24 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 export LC_ALL=C
-[[ $# == 2 ]] && [[ $2 == --sd || $2 == --emmc ]] || {
-    echo "Usage: sudo $0 /dev/sdX --sd|--emmc" >&2
+usage() {
+    echo "Usage: sudo $0 /dev/sdX --sd|--emmc [--resolution 720p|1080p]" >&2
     exit 2
 }
+[[ $# == 2 || $# == 4 ]] || usage
+if [[ $1 == --sd || $1 == --emmc ]]; then
+    mode=$1 device=$2
+else
+    device=$1 mode=$2
+fi
+[[ $mode == --sd || $mode == --emmc ]] || usage
+resolution=1080p
+if [[ $# == 4 ]]; then
+    [[ $3 == --resolution && ( $4 == 720p || $4 == 1080p ) ]] || usage
+    resolution=$4
+fi
 [[ $EUID == 0 ]] || { echo 'Run with sudo' >&2; exit 1; }
-dev=$(realpath -e "$1")
-mode=$2
+dev=$(realpath -e "$device")
 cd "$(dirname "$0")"
 source ./write.sh
 target=sd
@@ -20,6 +31,7 @@ case "${dev##*/}" in
 esac
 preflight
 lsblk -o PATH,SIZE,MODEL,TYPE,MOUNTPOINTS "$dev"
+echo "HDMI: $resolution at 60 Hz"
 echo "WARNING: This will erase the entire SD card $dev."
 if [[ $mode == --emmc ]]; then
     echo 'WARNING: Booting this card will also ERASE THE BOARD eMMC automatically!'

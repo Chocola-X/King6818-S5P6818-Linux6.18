@@ -24,6 +24,8 @@ for mode in sd emmc; do
         echo "U-Boot lacks KING6818 gzip support. Update U-Boot first." >&2
         exit 1
     }
+    grep -aFq 'king,hdmi-vic' "$fw/fip-nonsecure.img"
+    grep -Fxq 'resolution=1080p' "$fw/boot/boot.ini"
     boot=boot-$mode
     mkdir -p "$boot"
     cp "$image.gz" "$fw"/boot/{logo.bmp,background.bmp,boot.ini} "$boot/"

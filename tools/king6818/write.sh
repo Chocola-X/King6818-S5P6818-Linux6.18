@@ -11,7 +11,14 @@ idle() {
         if compgen -G "$node/holders/*" >/dev/null; then die "$node has holders"; fi
     done
 }
+set_resolution() {
+    local ini=$1
+    [[ $resolution == 720p || $resolution == 1080p ]] || die 'Bad HDMI mode'
+    sed -i "s/^resolution=.*/resolution=$resolution/" "$ini"
+    [[ $(sed -n 's/^resolution=//p' "$ini") == "$resolution" ]] || die 'Bad boot.ini'
+}
 preflight() {
+    [[ $resolution == 720p || $resolution == 1080p ]] || die 'Bad HDMI mode'
     local tool size
     for tool in du cut awk stat grep lsblk blockdev sfdisk xz sha256sum cmp dd blkid e2fsck tune2fs resize2fs mount umount mountpoint mktemp install sed sync; do
         command -v "$tool" >/dev/null || die "Missing $tool"
@@ -78,6 +85,10 @@ END
     # The EXIT trap must still see this path after unwinding the function.
     dir=$(mktemp -d)
     trap 'if mountpoint -q "$dir"; then umount "$dir"; fi; rmdir "$dir"' EXIT
+    mount -t ext4 -o nodev,nosuid,noexec "$boot" "$dir"
+    set_resolution "$dir/boot.ini"
+    umount "$dir"
+    e2fsck -fn "$boot"
     mount -t ext4 -o nodev,nosuid,noexec "$root" "$dir"
     if [[ $target == emmc ]]; then
         sed -i 's/68181301-/68181302-/g' "$dir/etc/fstab"
