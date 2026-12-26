@@ -6,6 +6,13 @@
 
 KING6818 是容品的 S5P6818 开发板。FriendlyELEC 提供的 4.4 内核 BSP 可启动但版本过旧，本项目的目标是将内核升级到主线 6.18，同时保留引导链兼容性。引导链：`BootROM → 2ndboot → FIP(U-Boot) → Linux Kernel`。
 
+开发板实物照片：
+
+<img width="4624" height="3472" alt="front" src="https://github.com/user-attachments/assets/ee219666-ee00-429f-8371-a7bfd7a0c402" />
+
+<img width="4624" height="3472" alt="back" src="https://github.com/user-attachments/assets/7d96228d-f563-4475-93d4-e09aa9334048" />
+
+
 ## 上游基础
 
 | 项目 | 信息 |
