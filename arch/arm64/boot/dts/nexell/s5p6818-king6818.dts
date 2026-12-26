@@ -4,7 +4,7 @@
 #include <dt-bindings/gpio/gpio.h>
 
 / {
-	model = "KING6818 2G SD network lab";
+	model = "KING6818";
 	compatible = "king,king6818", "nexell,s5p6818";
 	#address-cells = <1>;
 	#size-cells = <1>;
