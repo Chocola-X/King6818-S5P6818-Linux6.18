@@ -142,3 +142,19 @@ Use hw:KING6818,0 for stereo S16_LE at 48000 Hz or plughw:KING6818,0
 for ALSA rate conversion. The SD board test covered DMA, full duplex
 and clocking. Headphone and microphone signals require external
 verification. HDMI audio is separate.
+
+CODA960 runtime firmware
+------------------------
+
+From the kernel tree, stage the firmware in the root filesystem with::
+
+    python3 drivers/media/platform/chips-media/coda/s5p6818-fw.py \
+        rootfs/usr/lib/firmware/nexell/s5p6818-coda960.bin
+
+The adjacent blackbird_v2.3.10.h is a precompiled BIT code table from
+FriendlyARM linux commit 68e3fe89a7c0f9cd0eb0f58c891a6a86bc04949f,
+drivers/media/platform/nx-vpu/blackbird_v2.3.10.h. The script checks
+both the input and the 253952-byte output against fixed hashes. The
+output matches the KING Ubuntu BSP coda960_64 firmware and the tested
+board. Linux loads it separately at runtime. Check the firmware's
+redistribution terms before distributing images.
