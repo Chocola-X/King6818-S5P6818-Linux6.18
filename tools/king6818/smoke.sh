@@ -41,15 +41,20 @@ run() {
     cmp Image ../linux/arch/arm64/boot/Image
     qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a53 -smp 8 -m 1956 -nographic -no-reboot \
         -kernel Image \
-        -append "console=ttyAMA0 root=PARTUUID=$id-02 rootwait ro maxcpus=1 net.ifnames=0 panic=5" \
+        -append "console=ttyAMA0 root=PARTUUID=$id-02 rootwait ro maxcpus=1 net.ifnames=0 panic=5 systemd.journald.forward_to_console=1 systemd.show_status=1" \
         -drive file="$boot",if=none,format=raw,id=os -device virtio-blk-device,drive=os \
         -netdev user,id=net,hostfwd=tcp:127.0.0.1:$port-:22 -device virtio-net-device,netdev=net \
         -device virtio-rng-device "$@" >"$boot.log" 2>&1 </dev/null &
     pid=$!
     trap 'kill "$pid" 2>/dev/null || :; wait "$pid" || :; tail -35 "$boot.log"' EXIT
-    for i in {1..120}; do
+    local deadline=$((SECONDS + 180))
+    until remote true 2>>"ssh-$boot.log"; do
         kill -0 "$pid"
-        if remote true 2>ssh.err; then break; fi
+        if (( SECONDS >= deadline )); then
+            echo "$distro/$profile: root SSH unavailable after 180s on $boot" >&2
+            tail -12 "ssh-$boot.log" >&2
+            return 1
+        fi
         sleep 1
     done
     user=neko remote 'echo www.nekopara.uk | sudo -S true'
@@ -57,6 +62,10 @@ run() {
         uname -r
         cat /etc/os-release
         test "$(cat /sys/devices/system/cpu/online)" = 0-7
+        findmnt -n -o SOURCE,FSTYPE,OPTIONS /
+        findmnt -n -o OPTIONS / | grep -Eq "(^|,)rw(,|$)"
+        mountpoint /sys
+        mountpoint /sys/fs/cgroup
         mountpoint /boot/king
         test ! -e /opt/king-install/armed
         id -nG neko | grep -Ew "sudo|wheel"

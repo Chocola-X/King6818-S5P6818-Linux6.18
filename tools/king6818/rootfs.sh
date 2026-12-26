@@ -30,6 +30,13 @@ docker start -a "$id"
 test "$(docker inspect --format '{{.State.ExitCode}}' "$id")" = 0
 sudo mkdir tree
 docker export "$id" | sudo tar --numeric-owner --xattrs -xpf - -C tree
+# Never propagate container detection markers into the bootable filesystem.
+for marker in tree/.dockerenv tree/run/.containerenv tree/coda.bin; do
+    if sudo test -f "$marker"; then sudo unlink "$marker"; fi
+done
+for stub in tree/board tree/king; do
+    if sudo test -d "$stub"; then sudo rmdir "$stub"; fi
+done
 sudo tee tree/etc/hosts >/dev/null <<'END'
 127.0.0.1 localhost
 127.0.1.1 king6818

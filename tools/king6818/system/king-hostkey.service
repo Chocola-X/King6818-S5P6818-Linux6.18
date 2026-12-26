@@ -1,9 +1,11 @@
 [Unit]
 Description=Create a device-specific SSH host key
-Before=ssh.service ssh.socket
+Before=ssh.service ssh.socket sshd.service
 After=local-fs.target
 
 [Service]
 Type=oneshot
+StandardError=journal+console
 ExecStart=/usr/bin/ssh-keygen -q -A
+ExecStartPost=/usr/bin/test -s /etc/ssh/ssh_host_ed25519_key
 RemainAfterExit=yes

@@ -46,7 +46,7 @@ alpine325)
     ;;
 *) exit 2 ;;
 esac
-for tool in bash sshd sudo useradd chpasswd mountpoint sfdisk blockdev findmnt blkid lsblk e2fsck tune2fs resize2fs xz cmp; do
+for tool in bash sshd ssh-keygen sudo useradd chpasswd mountpoint sfdisk blockdev findmnt blkid lsblk e2fsck tune2fs resize2fs xz cmp; do
     command -v "$tool" >/dev/null || { echo "Missing: $tool"; exit 1; }
 done
 mkdir -p /boot/king /usr/local/sbin /lib/firmware/nexell /lib/modules /etc/sudoers.d /etc/NetworkManager/conf.d
@@ -73,8 +73,11 @@ if [ "$PROFILE" = desktop ]; then /bin/bash /king/desktop.sh; fi
 if [ "$DISTRO" = alpine325 ]; then
     sed -i '/^UsePAM/d' /etc/ssh/sshd_config
     install -m755 /king/system/king-openrc /etc/init.d/king6818
-    for s in devfs dmesg procfs sysfs udev udev-trigger udev-settle; do rc-update add "$s" sysinit; done
-    for s in modules sysctl hostname bootmisc syslog loopback root localmount; do rc-update add "$s" boot; done
+    # The exported container will boot as a full machine. OpenRC's container
+    # detection can suppress sysfs, root, fsck and localmount together.
+    printf '\nrc_sys=""\nrc_cgroup_mode="unified"\n' >>/etc/rc.conf
+    for s in devfs dmesg procfs sysfs cgroups udev udev-trigger udev-settle; do rc-update add "$s" sysinit; done
+    for s in modules sysctl hostname bootmisc syslog loopback fsck root localmount; do rc-update add "$s" boot; done
     for s in dbus networkmanager sshd bluetooth king6818; do rc-update add "$s" default; done
     for s in killprocs savecache mount-ro; do rc-update add "$s" shutdown; done
     if [ "$PROFILE" = desktop ]; then
@@ -100,7 +103,18 @@ else
     done
     enable() { systemctl --root=/ add-wants "$1.target" "$2.service"; }
     enable sysinit king-cpus
-    if [ "$DISTRO" = debian13 ]; then enable multi-user king-hostkey; fi
+    enable multi-user king-hostkey
+    if [ "$DISTRO" = alma9 ]; then
+        # Use the same first-boot generator as Debian. EL's template discards
+        # ssh-keygen stderr and would otherwise race our generator.
+        systemctl --root=/ mask sshd-keygen@.service
+        mkdir -p /etc/systemd/system/sshd.service.d
+        cat >/etc/systemd/system/sshd.service.d/king-hostkey.conf <<'END'
+[Unit]
+Requires=king-hostkey.service
+After=king-hostkey.service
+END
+    fi
     for unit in king-pll king-status king-install king-zram "$ssh" NetworkManager bluetooth; do
         enable multi-user "$unit"
     done
