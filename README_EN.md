@@ -97,7 +97,7 @@ sudo ./flash.sh /dev/sdX --sd --resolution 720p  # Specify HDMI resolution
 ```
 
 - `--sd`: Run from SD card, does not touch eMMC
-- `--emmc`: **Press any key during the 10-second installer countdown to cancel. Otherwise the board erases eMMC and installs the system**, then powers off
+- `--emmc`: **Every boot from this reusable card starts a 10-second countdown. Press any key to cancel. Otherwise the board erases eMMC and installs the system**, then powers off
 - Default resolution 1080p60, optional 720p60
 - Initial password (root/neko): `www.nekopara.uk`, **change immediately**
 - Desktop profile uses LightDM + Xfce with browser/terminal/pinyin etc.

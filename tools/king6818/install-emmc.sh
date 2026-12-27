@@ -4,7 +4,12 @@ set -euo pipefail
 export LC_ALL=C
 cd /opt/king-install
 [[ $(cat armed) == KING6818-EMMC ]]
-exec > >(tee -a install.log) 2>&1
+# Keep armed on SD. Only the per-boot lock lives in volatile storage.
+mkdir /run/king-install-started
+if [[ -f install.log ]]; then mv -f install.log install.previous.log; fi
+rm -f complete cancelled
+sync
+exec > >(tee install.log) 2>&1
 source ./write.sh
 messages=()
 install_log() {
@@ -44,12 +49,9 @@ xz -dc install.bgra.xz >/run/king-install.bgra
 variant=$(sed -n 's/^variant=//p' VERSIONS)
 messages=("KING6818  |  SD -> eMMC  |  $variant  |  $resolution"
           "Target: $dev   $(( $(blockdev --getsize64 "$dev") / 1048576 )) MiB"
-          "WARNING: ALL DATA ON eMMC WILL BE ERASED.")
+          "WARNING: EVERY BOOT FROM THIS SD WILL ERASE ALL eMMC DATA.")
 printf '%s\n' "${messages[@]}"
 if ./install-ui wait "${messages[@]}"; then
-    # Never automatically retry an interrupted or failed write.
-    mv armed consumed
-    sync
     install_log "[1/6] Checking package, capacity and target. Do not unplug."
     preflight
     # Isolate the writer's mount cleanup trap from the console cleanup.
@@ -60,9 +62,9 @@ if ./install-ui wait "${messages[@]}"; then
 else
     rc=$?
     [[ $rc == 2 ]] || exit 1
-    mv armed cancelled
+    touch cancelled
     sync
-    install_log "CANCELLED. eMMC unchanged. Shutting down."
+    install_log "CANCELLED. eMMC unchanged. Remove SD after power-off."
 fi
 sleep 6
 if command -v systemctl >/dev/null; then systemctl --no-block poweroff; else poweroff; fi

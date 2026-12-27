@@ -1,5 +1,5 @@
 [Unit]
-Description=KING6818 one-shot eMMC installation
+Description=KING6818 eMMC installation from reusable SD
 ConditionPathExists=/opt/king-install/armed
 After=local-fs.target king-cpus.service king-pll.service
 RequiresMountsFor=/boot/king

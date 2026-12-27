@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Shared by the Linux workstation and the one-shot installer. Callers check identity.
+# Shared by the Linux workstation and the reusable installer. Callers check identity.
 die() { echo "ERROR: $*" >&2; exit 1; }
 idle() {
     local mounts sys node
