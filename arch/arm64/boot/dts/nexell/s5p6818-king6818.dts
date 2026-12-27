@@ -271,7 +271,8 @@
 			reg = <0xc0062000 0x1000>;
 			interrupts = <GIC_SPI 43 IRQ_TYPE_LEVEL_HIGH>;
 			clock-frequency = <200000000>;
-			max-frequency = <25000000>;
+			max-frequency = <50000000>;
+			cap-sd-highspeed;
 			bus-width = <4>;
 			fifo-depth = <32>;
 			no-mmc;

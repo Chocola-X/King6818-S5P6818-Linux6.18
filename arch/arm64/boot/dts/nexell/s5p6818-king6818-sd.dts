@@ -331,7 +331,8 @@
 			interrupts = <GIC_SPI 45 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&emmc_clk>, <&emmc_clk>;
 			clock-names = "biu", "ciu";
-			max-frequency = <25000000>;
+			max-frequency = <50000000>;
+			cap-mmc-highspeed;
 			bus-width = <4>;
 			fifo-depth = <32>;
 			no-sd;
