@@ -117,10 +117,13 @@ dev=$(realpath -e /dev/disk/by-id/virtio-kingdest)
 target=sd
 mode=--emmc
 resolution=720p
+overclock=1
 preflight
 write_system
 mount -o ro "${dev}2" /media
 test -s /media/opt/king-install/armed
+overclock=$(cat /media/opt/king-install/overclock)
+test "$overclock" = 1
 test -x /media/opt/king-install/install-ui
 test "$(readlink /media/etc/systemd/system/default.target)" = /usr/lib/systemd/system/multi-user.target
 test "$(readlink /media/etc/systemd/system/getty@tty1.service)" = /dev/null
@@ -130,6 +133,7 @@ umount /media
 mount -o ro "${dev}1" /media
 resolution=$(sed -n 's/^resolution=//p' /media/boot.ini)
 test "$resolution" = 720p
+grep -Fxq overclock=0 /media/boot.ini
 umount /media
 target=emmc
 preflight
@@ -137,5 +141,5 @@ write_system
 END
 stop
 run 68181302 target
-remote 'grep -Fxq resolution=720p /boot/king/boot.ini'
+remote 'grep -Fxq resolution=720p /boot/king/boot.ini && grep -Fxq overclock=1 /boot/king/boot.ini'
 stop

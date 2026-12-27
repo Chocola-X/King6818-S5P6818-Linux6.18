@@ -25,6 +25,10 @@ for mode in sd emmc; do
         exit 1
     }
     grep -aFq 'king,hdmi-vic' "$fw/fip-nonsecure.img"
+    grep -Fxq 'overclock=0' "$fw/boot/boot.ini"
+    for oc in 0 1; do
+        grep -aFq "king6818_cpufreq.overclock=$oc" "$fw/fip-nonsecure.img"
+    done
     grep -Fxq 'resolution=1080p' "$fw/boot/boot.ini"
     boot=boot-$mode
     mkdir -p "$boot"

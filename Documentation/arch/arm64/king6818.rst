@@ -40,7 +40,9 @@ Restart and clock constraints
 * The external connectors use the GL850G hub on EHCI. Removing suspended
   OHCI stalled the board. Keep OHCI disabled and USB autosuspend off.
 * The optional 1500 MHz boost applies to the tested IDS=11, RO=100 sample.
-  Userspace enables it after networking and SSH are ready. Before shutdown
+  Boost defaults to off. U-Boot translates an explicit overclock=1 in
+  boot.ini to king6818_cpufreq.overclock=1 for module loading. The
+  eMMC installer keeps its own boost off. Before shutdown
   it switches to userspace, drops to at most 800 MHz, disables boost and
   checks DCDC2 at 1200 mV. Keep the firmware PSCI reset path.
 * For the original 1400 MHz voltage table, set the king6818_cpufreq module

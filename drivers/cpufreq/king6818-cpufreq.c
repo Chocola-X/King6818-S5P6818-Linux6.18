@@ -28,6 +28,9 @@ static unsigned int max_mhz = 1400;
 #endif
 module_param(max_mhz, uint, 0444);
 MODULE_PARM_DESC(max_mhz, "KING6818 maximum in MHz (1200, 1400 or 1500)");
+static bool overclock;
+module_param(overclock, bool, 0444);
+MODULE_PARM_DESC(overclock, "Start with 1500 MHz boost enabled (default off)");
 static bool lab;
 module_param(lab, bool, 0400);
 MODULE_PARM_DESC(lab, "Allow temporary ASV group 1 voltage tests via boost");
@@ -271,8 +274,10 @@ static int king_probe(struct platform_device *pdev)
 	rates[i].frequency = CPUFREQ_TABLE_END;
 	ret = device_create_file(&pdev->dev, &dev_attr_dcdc2_mv);
 	if (!ret) {
-		/* Keep boost off until userspace has confirmed network startup. */
-		king_driver.boost_enabled = false;
+		/* Keep the validated voltage table independent of boost policy. */
+		king_driver.boost_enabled = overclock && max_mhz == 1500 && !lab;
+		dev_info(&pdev->dev, "initial 1500 MHz boost: %s\n",
+			 king_driver.boost_enabled ? "on" : "off");
 		ret = cpufreq_register_driver(&king_driver);
 		if (ret)
 			device_remove_file(&pdev->dev, &dev_attr_dcdc2_mv);

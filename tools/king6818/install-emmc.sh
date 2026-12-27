@@ -73,6 +73,7 @@ grep -Fxq king,king6818 < <(tr '\0' '\n' </sys/firmware/devicetree/base/compatib
 [[ $(cat /sys/block/mmcblk0/device/type) == SD ]]
 [[ $(cat /sys/block/mmcblk1/device/type) == MMC && $(cat /sys/block/mmcblk1/removable) == 0 ]]
 resolution=$(sed -n 's/^resolution=//p' /boot/king/boot.ini)
+overclock=$(cat overclock)
 target=emmc
 dev=/dev/mmcblk1
 modprobe s5p6818 || :
@@ -80,7 +81,7 @@ if command -v udevadm >/dev/null; then udevadm settle --timeout=10 || :; fi
 xz -dc install.bgra.xz >/run/king-install.bgra
 variant=$(sed -n 's/^variant=//p' VERSIONS)
 messages=("KING6818  |  SD -> eMMC  |  $variant  |  $resolution"
-          "Target: $dev   $(( $(blockdev --getsize64 "$dev") / 1048576 )) MiB"
+          "Target: $dev   $(( $(blockdev --getsize64 "$dev") / 1048576 )) MiB   OS overclock=$overclock"
           "WARNING: EVERY BOOT FROM THIS SD WILL ERASE ALL eMMC DATA.")
 printf '%s\n' "${messages[@]}"
 if ./install-ui wait "${messages[@]}"; then

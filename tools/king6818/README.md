@@ -25,6 +25,12 @@ sudo ./flash.sh /dev/sdX --emmc
 
 U-Boot 按该模式输出，Linux 在显示器支持时优先沿用。桌面保存的显示设置可能覆盖初始模式。显示器若不支持当前输出，可在另一台 Linux 电脑上挂载启动盘第一分区修改 boot.ini。
 
+### CPU 超频选项
+
+两个模式默认关闭超频，常规上限 1.4 GHz。只有明确追加 `--overclock` 才请求实验性 1.5 GHz Boost，例如 `sudo ./flash.sh /dev/sdX --emmc --resolution 720p --overclock`。此选项对安装后的系统生效，专用安装卡本身始终关闭超频，写入期间仍限频 1.2 GHz。批量制卡建议使用默认值。超频可能导致死机或数据损坏，仅在特定样片验证过。
+
+新固件在启动时读取 `/boot/king/boot.ini` 中唯一的 `overclock=1`，传入 `king6818_cpufreq.overclock=1`。改为 `overclock=0` 并重启即可恢复默认。开关只改变初始 Boost 状态，不改变调频电压表，不锁定频率。用 `cat /proc/cmdline`、`cat /sys/devices/system/cpu/cpufreq/boost` 和 `cat /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq` 检查实际状态。需配套的新 U-Boot 和调频模块。
+
 核对设备和模式后按提示确认。制卡脚本不读取或写入个人 SSH 密钥。
 
 * `--sd` 从卡运行，制卡和启动不执行 eMMC 安装。首次启动生成独立 SSH 主机密钥。从路由器查看地址，使用 `ssh root@地址` 登录。

@@ -106,6 +106,7 @@ sudo ./flash.sh /dev/sdX --sd --resolution 720p  # 指定 HDMI 分辨率
 - `--sd`：从 SD 卡运行，不触碰 eMMC
 - `--emmc`：**每次从安装卡启动都进入刷机流程，10 秒倒计时内按任意键取消，超时自动擦除板载 eMMC 并安装系统**，完成后自动关机
 - 默认分辨率 1080p60，可选 720p60
+- 默认关闭 CPU 超频，常规上限 1.4 GHz。可追加 `--overclock` 为目标系统启用实验性 1.5 GHz Boost。安装卡本身不超频。
 - 初始密码（root/neko）：`www.nekopara.uk`，**请立即修改**
 - 桌面版使用 LightDM + Xfce，含浏览器/终端/中文拼音等
 

@@ -96,6 +96,7 @@ sudo ./flash.sh /dev/sdX --emmc         # Create eMMC auto-install card
 sudo ./flash.sh /dev/sdX --sd --resolution 720p  # Specify HDMI resolution
 ```
 
+- CPU boost is off by default (1.4 GHz). Append `--overclock` to request experimental 1.5 GHz boost on the installed system. The installer card keeps boost off.
 - `--sd`: Run from SD card, does not touch eMMC
 - `--emmc`: **Every boot from this reusable card starts a 10-second countdown. Press any key to cancel. Otherwise the board erases eMMC and installs the system**, then powers off
 - Default resolution 1080p60, optional 720p60

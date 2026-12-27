@@ -11,13 +11,18 @@ idle() {
         if compgen -G "$node/holders/*" >/dev/null; then die "$node has holders"; fi
     done
 }
-set_resolution() {
-    local ini=$1
+set_boot_options() {
+    local ini=$1 boost=$overclock
+    if [[ $target == sd && $mode == --emmc ]]; then boost=0; fi
+    [[ $boost == 0 || $boost == 1 ]] || die 'Bad CPU boost selection'
+    sed -i "s/^overclock=.*/overclock=$boost/" "$ini"
+    [[ $(sed -n 's/^overclock=//p' "$ini") == "$boost" ]] || die 'Missing or duplicate CPU setting'
     [[ $resolution == 720p || $resolution == 1080p ]] || die 'Bad HDMI mode'
     sed -i "s/^resolution=.*/resolution=$resolution/" "$ini"
     [[ $(sed -n 's/^resolution=//p' "$ini") == "$resolution" ]] || die 'Bad boot.ini'
 }
 preflight() {
+    [[ $overclock == 0 || $overclock == 1 ]] || die 'Bad CPU boost selection'
     [[ $resolution == 720p || $resolution == 1080p ]] || die 'Bad HDMI mode'
     local tool size
     for tool in realpath du cut awk stat grep lsblk blockdev sfdisk xz sha256sum cmp dd blkid e2fsck tune2fs resize2fs mount umount mountpoint mktemp install sed sync; do
@@ -131,7 +136,7 @@ END
     dir=$(mktemp -d)
     trap 'if mountpoint -q "$dir"; then umount "$dir"; fi; rmdir "$dir"' EXIT
     mount -t ext4 -o nodev,nosuid,noexec "$boot" "$dir"
-    set_resolution "$dir/boot.ini"
+    set_boot_options "$dir/boot.ini"
     umount "$dir"
     e2fsck -fn "$boot"
     mount -t ext4 -o nodev,nosuid,noexec "$root" "$dir"
@@ -157,7 +162,8 @@ END
         cp install-ui install.bgra.xz VERSIONS write.sh install-emmc.sh emmc.fw emmc.boot.xz root.ext4.xz "$dst/"
         chmod 755 "$dst/install-ui"
         grep -E '  (install-ui|install.bgra.xz|VERSIONS|write.sh|install-emmc.sh|emmc.fw|emmc.boot.xz|root.ext4.xz)$' SHA256SUMS >"$dst/SHA256SUMS"
-        (cd "$dst"; sha256sum -c SHA256SUMS)
+        echo "$overclock" >"$dst/overclock"
+        (cd "$dst"; sha256sum overclock >>SHA256SUMS; sha256sum -c SHA256SUMS)
         sync
         echo KING6818-EMMC >"$dst/armed"
     fi
