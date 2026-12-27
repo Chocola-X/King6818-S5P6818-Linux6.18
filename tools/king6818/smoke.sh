@@ -84,6 +84,8 @@ run() {
             test -s /usr/share/backgrounds/king6818.jpeg
             test /usr/share/backgrounds/xfce/xfce-x.svg -ef /usr/share/backgrounds/king6818.jpeg
             grep -q king6818.jpeg /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
+            grep -q xpresent /home/neko/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+            grep -q xpresent /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
             command -v startxfce4
             command -v lightdm'
     else

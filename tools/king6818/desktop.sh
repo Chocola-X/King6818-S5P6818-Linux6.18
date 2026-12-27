@@ -6,6 +6,12 @@ mkdir -p /etc/lightdm/lightdm.conf.d /etc/X11/xorg.conf.d /usr/share/backgrounds
 install -m644 /king/art/background.jpeg /usr/share/backgrounds/king6818.jpeg
 /bin/bash /king/wallpaper.sh
 install -m755 /king/system/xorg-prepare /king/system/king-desktop /usr/local/sbin/
+# xfwm4 starts before XDG autostart. Its automatic GLX backend may abort
+# without GLX_EXT_texture_from_pixmap even when Glamor is using Lima.
+for home in /etc/skel /home/neko; do
+    install -Dm644 /king/system/xfwm4.xml \
+        "$home/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"
+done
 # Reuse the distro's button artwork and recolor its symbolic XPM palette.
 theme=/usr/share/themes/King-Sakura/xfwm4
 if [[ -f /usr/share/themes/Default/xfwm4/themerc ]]; then

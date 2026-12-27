@@ -20,8 +20,8 @@ Section "Device"
     Option "kmsdev" "$dev"
     Option "AccelMethod" "glamor"
     Option "ShadowFB" "false"
-    Option "SWcursor" "true"
-    Option "PageFlip" "false"
+    Option "SWcursor" "false"
+    Option "PageFlip" "true"
 EndSection
 CFG
         exit 0
