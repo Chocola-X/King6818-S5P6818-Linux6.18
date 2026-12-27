@@ -9,6 +9,9 @@ install -m755 /king/system/xorg-prepare /king/system/king-desktop /usr/local/sbi
 # xfwm4 starts before XDG autostart. Its automatic GLX backend may abort
 # without GLX_EXT_texture_from_pixmap even when Glamor is using Lima.
 for home in /etc/skel /home/neko; do
+    # Xfce Terminal 1.0 links Xfconf but still reads terminalrc.
+    # king-desktop sets the newer Xfconf preferences on first login.
+    install -Dm644 /king/system/terminalrc "$home/.config/xfce4/terminal/terminalrc"
     install -Dm644 /king/system/xfwm4.xml \
         "$home/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"
 done
@@ -32,19 +35,6 @@ fi
 for home in /etc/skel /home/neko /var/lib/lightdm; do
     install -Dm644 /king/art/gtk.css "$home/.config/gtk-3.0/gtk.css"
 done
-# Pre-1.1 terminals use terminalrc instead of the Xfconf channel.
-if ! grep -aq 'xfconf_channel_get' /usr/bin/xfce4-terminal; then
-    mkdir -p /etc/skel/.config/xfce4/terminal /home/neko/.config/xfce4/terminal
-    cat >/etc/skel/.config/xfce4/terminal/terminalrc <<'END'
-[Configuration]
-ColorUseTheme=FALSE
-ColorBackground=#302340
-ColorForeground=#fff2fa
-BackgroundMode=TERMINAL_BACKGROUND_TRANSPARENT
-BackgroundDarkness=0.85
-END
-    cp /etc/skel/.config/xfce4/terminal/terminalrc /home/neko/.config/xfce4/terminal/
-fi
 chown -R neko: /home/neko/.config
 greeter=$(find /usr/share/xgreeters -name '*gtk*.desktop' -print -quit)
 session=$(find /usr/share/xsessions -iname 'xfce*.desktop' -print -quit)

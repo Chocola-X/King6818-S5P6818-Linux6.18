@@ -1,0 +1,6 @@
+[Configuration]
+ColorUseTheme=FALSE
+ColorBackground=#302340
+ColorForeground=#fff2fa
+BackgroundMode=TERMINAL_BACKGROUND_TRANSPARENT
+BackgroundDarkness=0.85

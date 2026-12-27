@@ -49,6 +49,10 @@ echo king6818 | sudo tee tree/etc/hostname >/dev/null
 if [[ -L tree/etc/resolv.conf ]]; then sudo unlink tree/etc/resolv.conf; fi
 sudo truncate -s0 tree/etc/resolv.conf
 if [[ $PROFILE == desktop ]]; then
+    for home in etc/skel home/neko; do
+        sudo cmp "$here/system/terminalrc" "tree/$home/.config/xfce4/terminal/terminalrc"
+    done
+    sudo cmp "$here/system/king-desktop" tree/usr/local/sbin/king-desktop
     sudo cmp "$here/art/background.jpeg" tree/usr/share/backgrounds/king6818.jpeg
 fi
 # Reserve inode/metadata space and room for the first boot. The writer grows it.
