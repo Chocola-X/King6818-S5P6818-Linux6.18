@@ -58,6 +58,9 @@ static void open_display(void)
 	scale = width / 640;
 }
 
+/* Text coordinates are in 640x360 units for both HDMI modes. */
+#define LOG_INSET 32
+
 static void line(int row, const char *s, uint32_t color)
 {
 	int x, y, i;
@@ -71,8 +74,8 @@ static void line(int row, const char *s, uint32_t color)
 		for (y = 0; y < 16*scale; y++)
 			for (x = 0; x < 8*scale; x++)
 				if (font[(unsigned char)s[i]*16 + y/scale] & (128 >> (x/scale)))
-					fb[((117 + row*20)*scale + y)*stride +
-					   (32 + i*8)*scale + x] = color;
+					fb[((LOG_INSET + row*20)*scale + y)*stride +
+					   (LOG_INSET + i*8)*scale + x] = color;
 }
 
 static void render(const char *status)
@@ -84,7 +87,7 @@ static void render(const char *status)
 		n++;
 	if (fb) {
 		/* Within a transfer or countdown only the last line changes. */
-		int start = painted ? (117 + (n > 9 ? 9 : n)*20)*scale : 0;
+		int start = painted ? (LOG_INSET + (n > 9 ? 9 : n)*20)*scale : 0;
 		int end = painted ? start + 16*scale : height;
 
 		for (y = start; y < end; y++) {

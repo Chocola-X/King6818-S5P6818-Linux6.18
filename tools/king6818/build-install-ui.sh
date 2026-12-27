@@ -10,6 +10,6 @@ aarch64-linux-gnu-gcc -std=gnu11 -Wall -Wextra -Os -static -s -I. \
 convert fw/sd/boot/background.bmp \
     \( uboot/king6818/art/boot-logo.png -resize '470x470>' \) \
     -gravity center -compose over -composite \
-    -fill 'rgba(24,15,37,0.76)' -draw 'roundrectangle 38,206 1242,670 24,24' \
+    -fill 'rgba(24,15,37,0.76)' -draw 'roundrectangle 36,36 1243,683 24,24' \
     -alpha off -depth 8 BGRA:- | xz -6 >install.bgra.xz
 test "$(xz --robot -l install.bgra.xz | awk '$1 == "totals" {print $5}')" = 3686400
