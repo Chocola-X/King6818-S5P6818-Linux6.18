@@ -20,7 +20,7 @@ set_resolution() {
 preflight() {
     [[ $resolution == 720p || $resolution == 1080p ]] || die 'Bad HDMI mode'
     local tool size
-    for tool in du cut awk stat grep lsblk blockdev sfdisk xz sha256sum cmp dd blkid e2fsck tune2fs resize2fs mount umount mountpoint mktemp install sed sync; do
+    for tool in realpath du cut awk stat grep lsblk blockdev sfdisk xz sha256sum cmp dd blkid e2fsck tune2fs resize2fs mount umount mountpoint mktemp install sed sync; do
         command -v "$tool" >/dev/null || die "Missing $tool"
     done
     [[ -b $dev && ! -e /sys/class/block/${dev##*/}/partition ]] || die 'Expected a whole disk'
@@ -51,8 +51,45 @@ root_stream() {
         xz -dc root.ext4.xz
     fi
 }
+# The nodes can exist while a partition rescan is still in flight. Require
+# two successful opens of the exact layout before writing any filesystem.
+layout_ready() {
+    local node sys
+    [[ -b $boot && -b $root ]] || return 1
+    [[ $(blkid -p -s PTUUID -o value "$dev") == "$id" ]] || return 1
+    for node in "$boot" "$root"; do
+        sys=/sys/class/block/${node##*/}
+        [[ $(realpath -e "$sys/..") == "$(realpath -e "/sys/class/block/${dev##*/}")" ]] || return 1
+        dd if="$node" of=/dev/null bs=512 count=1 status=none || return 1
+        # Check write access without creating, truncating or writing a file.
+        dd if=/dev/null of="$node" conv=nocreat,notrunc status=none || return 1
+    done
+    [[ $(cat "/sys/class/block/${boot##*/}/start") == 8192 &&
+       $(blockdev --getsz "$boot") == 65536 &&
+       $(cat "/sys/class/block/${root##*/}/start") == 73728 &&
+       $(blockdev --getsz "$root") == "$((disk_sectors - 73728))" ]]
+}
+wait_layout() {
+    local i ok=0
+    if command -v udevadm >/dev/null; then udevadm settle --timeout=15 || :; fi
+    for i in {1..15}; do
+        if layout_ready; then
+            if (( ok )); then return 0; fi
+            ok=1
+        else
+            ok=0
+            echo "Waiting for $dev partitions ($i/15)" >&2
+            if (( i == 5 )); then
+                idle
+                blockdev --rereadpt "$dev" || :
+            fi
+        fi
+        sleep 1
+    done
+    die "Partitions unavailable or unexpected geometry on $dev"
+}
 write_system() {
-    local id part boot root i
+    local id part boot root disk_sectors
     case "$target" in
         sd) id=68181301 ;;
         emmc) id=68181302 ;;
@@ -63,6 +100,8 @@ write_system() {
     boot=${part}1
     root=${part}2
     idle
+    disk_sectors=$(blockdev --getsz "$dev")
+    (( disk_sectors >= 73728 + root_bytes/512 + 2048 ))
     progress "[2/6] Creating partitions on $dev"
     sfdisk --wipe always --wipe-partitions always "$dev" <<END
 label: dos
@@ -70,27 +109,17 @@ label-id: 0x$id
 unit: sectors
 
 start=8192, size=65536, type=83
-start=73728, type=83
+start=73728, size=$((disk_sectors - 73728)), type=83
 END
-    if command -v udevadm >/dev/null; then udevadm settle; fi
-    for i in {1..20}; do [[ -b $boot && -b $root ]] && break; sleep 1; done
-    [[ -b $boot && -b $root && $(blkid -p -s PTUUID -o value "$dev") == "$id" ]]
-    test "$(cat /sys/class/block/${boot##*/}/start)" = 8192
-    test "$(blockdev --getsz "$boot")" = 65536
-    test "$(cat /sys/class/block/${root##*/}/start)" = 73728
-    (( $(blockdev --getsz "$root") >= root_bytes/512 ))
+    wait_layout
     idle
-    progress "[3/6] Writing U-Boot and Linux boot partition"
-    dd if="$target.fw" of="$dev" bs=512 seek=1 conv=notrunc,fsync status=none
-    xz -dc "$target.boot.xz" >"$boot"
+    progress "[3/6] Writing Linux boot partition"
+    xz -dc "$target.boot.xz" | dd of="$boot" bs=1M conv=nocreat,notrunc,fsync status=none
     progress "[4/6] Writing root filesystem. Keep power connected."
-    root_stream Write >"$root"
-    sync
+    root_stream Write | dd of="$root" bs=1M conv=nocreat,notrunc,fsync status=none
     blockdev --flushbufs "$boot"
     blockdev --flushbufs "$root"
-    blockdev --flushbufs "$dev"
-    progress "[5/6] Reading back firmware and partitions"
-    cmp -i 0:512 -n 4193792 "$target.fw" "$dev"
+    progress "[5/6] Reading back boot and root partitions"
     xz -dc "$target.boot.xz" | cmp -n 33554432 - "$boot"
     root_stream Verify | cmp -n "$root_bytes" - "$root"
     e2fsck -fn "$boot"
@@ -141,5 +170,13 @@ END
     rmdir "$dir"
     trap - EXIT
     e2fsck -fn "$root"
+    # Do not mix whole-device writes with subsequent partition I/O. Firmware
+    # occupies sectors 1..8191 and is committed only after both filesystems pass.
+    progress "[6/6] Writing and verifying U-Boot"
+    idle
+    layout_ready || die "Layout changed before firmware write"
+    dd if="$target.fw" of="$dev" bs=512 seek=1 conv=nocreat,notrunc,fsync status=none
+    blockdev --flushbufs "$dev"
+    cmp -i 0:512 -n 4193792 "$target.fw" "$dev"
     sync
 }
