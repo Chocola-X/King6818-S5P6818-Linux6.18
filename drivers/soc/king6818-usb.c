@@ -106,10 +106,11 @@ static int __init king6818_usb_power(void)
 	writel(BIT(3) | BIT(5), a + ALIVE_OE_SET);
 	writel(gate, a + ALIVE_GATE);
 
+	/* C28 sources Micro-USB VBUS. Leave it off until DWC2 owns it. */
+	output(c, 28, 0, false);
 	output(c, 27, 1, true);		/* 5 V enable */
 	output(b, 24, 1, false);	/* Q44, active low */
 	wifi_enable(c);
-	output(c, 28, 0, true);		/* GL850G RESET# */
 	msleep(100);
 	snapshot("ready", a, b, c);
 	ret = 0;
