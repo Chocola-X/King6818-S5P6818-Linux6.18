@@ -32,6 +32,12 @@ properties:
   "#clock-cells":
     const: 1
 
+  nvmem-cells:
+    maxItems: 1
+
+  nvmem-cell-names:
+    const: asv
+
   cpu-supply:
     description: Shared CPU supply provided by AXP228 DCDC2.
 

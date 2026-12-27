@@ -18,6 +18,9 @@ properties:
   compatible:
     const: nexell,s5p6818-hdmi-display
 
+  interrupts:
+    maxItems: 1
+
   reg:
     minItems: 5
     items:

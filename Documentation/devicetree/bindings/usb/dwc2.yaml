@@ -26,6 +26,9 @@ properties:
       - const: ingenic,x1830-otg
       - const: ingenic,x2000-otg
       - items:
+          - const: nexell,s5p6818-dwc2
+          - const: snps,dwc2
+      - items:
           - const: rockchip,rk3066-usb
           - const: snps,dwc2
       - items:

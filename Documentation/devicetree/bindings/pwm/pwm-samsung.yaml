@@ -22,6 +22,7 @@ properties:
   compatible:
     oneOf:
       - enum:
+          - nexell,s5p6818-pwm
           - samsung,s3c2410-pwm             # 16-bit, S3C24xx
           - samsung,s3c6400-pwm             # 32-bit, S3C64xx
           - samsung,s5p6440-pwm             # 32-bit, S5P64x0
@@ -38,6 +39,9 @@ properties:
           - const: samsung,exynos4210-pwm
 
   reg:
+    maxItems: 1
+
+  resets:
     maxItems: 1
 
   clocks:
@@ -101,6 +105,17 @@ required:
 additionalProperties: false
 
 allOf:
+  - if:
+      properties:
+        compatible:
+          const: nexell,s5p6818-pwm
+    then:
+      required:
+        - resets
+    else:
+      properties:
+        resets: false
+
   - $ref: pwm.yaml#
 
   - if:
