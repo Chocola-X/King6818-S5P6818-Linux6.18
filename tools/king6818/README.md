@@ -57,3 +57,12 @@ SD 和 eMMC 使用 MBR。前 4 MiB 包含分区表和固件，第一分区是 32
 Debian 13 和 AlmaLinux 9 桌面版在构建根文件系统时拉取 [Chocola 主题](https://github.com/Chocola-X/plymouth-theme-nekopara-chocola) 默认分支，将实际提交号记录在 VERSIONS。仅安装主题描述和 PNG，使用发行版的 Plymouth two-step 插件。Alpine 和基础版不拉取主题。
 
 U-Boot 和最早期内核画面不变。挂载根分区后，systemd 启动 Plymouth，进入 LightDM 前释放显卡。Debian 会安装 initramfs-tools 依赖，启动仍直接使用根分区，不加载 initramfs。自动刷写 eMMC 时保留控制台，QEMU 无板级帧缓冲时跳过动画。实板可用 `journalctl -b -u plymouth-start -u king-xorg -u lightdm` 核对启动顺序。
+
+### KING6818 扩展接口与验证范围
+
+- 外设编号按设备树别名分配。UART0 保留控制台，UART1–3 为 `/dev/ttySAC1` 至 `/dev/ttySAC3`。UART4/5 复用 B28–B31，确认板级连线后再同时启用对应的时钟和串口节点。
+- SPI0 和 PWM 有控制器驱动。默认不改共用引脚。接入外设时在相应控制器配置 `pinctrl-names = "default";`，将 `pinctrl-0` 指向 `<&spi0_pins>` 或 `<&pwm0_pins>`。SPI0 用 C29、C30、C31、D0，PWM0 用 D1。先核对 MCU、LCD 与触摸接口是否占用。SPI0 采用轮询和单级分频，最低 1.5625 MHz，需另定义真实从设备。
+- IIO 通过 `/sys/bus/iio/devices/iio:device*/name` 查找 `s5p6818-adc`，勿写死设备编号。读取 `in_voltageN_raw` 乘以 `in_voltage_scale` 得到标称毫伏值，参考电压为 1.8 V。C24 状态灯使用 `/sys/class/leds/green:status`，默认保留启动电平。
+- DWC2 仅作为 USB 设备使用，默认不绑定功能，不输出 VBUS。可用 configfs 配置 ACM、ECM 或大容量存储。不要把已挂载的块设备交给大容量存储功能。USB 主机继续由 EHCI 驱动。
+- 内核提供 NFSv3/v4、SMB2/3 客户端，禁用 CIFS 不安全旧协议。桌面配方包含挂载工具和 ethtool，最小系统按需安装 cifs-utils 及 Debian 的 nfs-common 或 Alpine/AlmaLinux 的 nfs-utils。
+- CPUFreq 从只读 ECID 读取分档。原有 IDS=11、RO=100 且未熔丝分组的配置保留原频率表。其他有效分组固定使用 1.20 V，0 组上限 1.1 GHz，1–4 组上限 1.2 GHz，不开放 boost。该识别条件不能区分同档同读数的两颗芯片。无效分档拒绝调频。

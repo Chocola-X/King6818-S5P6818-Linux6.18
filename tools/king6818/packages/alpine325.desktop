@@ -1,1 +1,2 @@
 gvfs-mtp gvfs-smb xfdesktop font-dejavu xrandr xset xprop setxkbmap xorg-server-common xorg-server xf86-input-libinput xinit xauth xkeyboard-config mesa-dri-gallium mesa-gl mesa-egl lightdm-gtk-greeter lightdm-openrc dbus-x11 elogind elogind-openrc polkit polkit-openrc polkit-gnome thunar blueman pulseaudio pulseaudio-bluez pulseaudio-alsa firefox-esr font-noto-cjk
+nfs-utils cifs-utils ethtool

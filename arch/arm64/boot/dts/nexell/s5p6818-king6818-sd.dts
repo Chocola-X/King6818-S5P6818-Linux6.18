@@ -1,9 +1,29 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "s5p6818-king6818.dts"
 #include <dt-bindings/clock/nexell,s5p6818-clkpwr.h>
+#include <dt-bindings/thermal/thermal.h>
 
 / {
 	king,pro6818-usb-power;
+
+	aliases {
+		spi0 = &spi0;
+		serial1 = &uart1;
+		serial2 = &uart2;
+		serial3 = &uart3;
+		serial4 = &uart4;
+		serial5 = &uart5;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led-0 {
+			label = "green:status";
+			gpios = <&pads 88 GPIO_ACTIVE_HIGH>;
+			default-state = "keep";
+		};
+	};
 
 	xtal: clock-xtal {
 		compatible = "fixed-clock";
@@ -59,6 +79,42 @@
 };
 
 &pads {
+	/* Optional pin routes shared with LCD/touch and MCU connectors. */
+	pwm0_pins: pwm0-pins {
+		function = "alt1";
+		groups = "D1";
+	};
+
+	spi0_pins: spi0-pins {
+		function = "alt1";
+		groups = "C29", "C30", "C31", "D0";
+	};
+
+	uart1_pins: uart1-pins {
+		function = "alt1";
+		groups = "D15", "D19";
+	};
+
+	uart2_pins: uart2-pins {
+		function = "alt1";
+		groups = "D16", "D20";
+	};
+
+	uart3_pins: uart3-pins {
+		function = "alt1";
+		groups = "D17", "D21";
+	};
+
+	uart4_pins: uart4-pins {
+		function = "alt3";
+		groups = "B28", "B29";
+	};
+
+	uart5_pins: uart5-pins {
+		function = "alt3";
+		groups = "B30", "B31";
+	};
+
 	sd_pins: sdmmc0-pins {
 		function = "sdmmc0";
 		groups = "sdmmc0";
@@ -168,7 +224,7 @@
 			cooling-maps {
 				map0 {
 					trip = <&soc_hot>;
-					cooling-device = <&cpu0 8 10>;
+					cooling-device = <&cpu0 7 THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -297,7 +353,175 @@
 	};
 
 	soc {
+		/* Leave the shared pads alone until a board consumer selects them. */
+		pwm: pwm@c0018000 {
+			compatible = "nexell,s5p6818-pwm";
+			reg = <0xc0018000 0x100>;
+			clocks = <&clkpwr S5P6818_PCLK>;
+			clock-names = "timers";
+			resets = <&rst 37>;
+			#pwm-cells = <3>;
+			samsung,pwm-outputs = <0 1 2 3>;
+		};
+
+		spi0_clk: clock-controller@c00ac000 {
+			compatible = "nexell,s5p6818-spi-clock";
+			reg = <0xc00ac000 8>;
+			clocks = <&clkpwr S5P6818_PLL0>;
+			resets = <&rst 44>, <&rst 45>;
+			#clock-cells = <0>;
+		};
+
+		spi0: spi@c005b000 {
+			compatible = "nexell,s5p6818-spi";
+			reg = <0xc005b000 0x100>;
+			interrupts = <GIC_SPI 12 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&clkpwr S5P6818_PCLK>, <&spi0_clk>;
+			clock-names = "spi", "spi_busclk0";
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+
+		uart1_clk: clock-controller@c00a8000 {
+			compatible = "nexell,s5p6818-uart-clock";
+			reg = <0xc00a8000 8>;
+			clocks = <&clkpwr S5P6818_PLL0>;
+			resets = <&rst 51>;
+			#clock-cells = <0>;
+		};
+
+		uart1: serial@c00a0000 {
+			compatible = "nexell,s5p6818-uart";
+			reg = <0xc00a0000 0x1000>;
+			interrupts = <GIC_SPI 6 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&uart1_clk>, <&uart1_clk>;
+			clock-names = "uart", "clk_uart_baud0";
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart1_pins>;
+		};
+
+		uart2_clk: clock-controller@c00aa000 {
+			compatible = "nexell,s5p6818-uart-clock";
+			reg = <0xc00aa000 8>;
+			clocks = <&clkpwr S5P6818_PLL0>;
+			resets = <&rst 52>;
+			#clock-cells = <0>;
+		};
+
+		uart2: serial@c00a2000 {
+			compatible = "nexell,s5p6818-uart";
+			reg = <0xc00a2000 0x1000>;
+			interrupts = <GIC_SPI 8 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&uart2_clk>, <&uart2_clk>;
+			clock-names = "uart", "clk_uart_baud0";
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart2_pins>;
+		};
+
+		uart3_clk: clock-controller@c00ab000 {
+			compatible = "nexell,s5p6818-uart-clock";
+			reg = <0xc00ab000 8>;
+			clocks = <&clkpwr S5P6818_PLL0>;
+			resets = <&rst 53>;
+			#clock-cells = <0>;
+		};
+
+		uart3: serial@c00a3000 {
+			compatible = "nexell,s5p6818-uart";
+			reg = <0xc00a3000 0x1000>;
+			interrupts = <GIC_SPI 9 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&uart3_clk>, <&uart3_clk>;
+			clock-names = "uart", "clk_uart_baud0";
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart3_pins>;
+		};
+
+		uart4_clk: clock-controller@c006e000 {
+			compatible = "nexell,s5p6818-uart-clock";
+			reg = <0xc006e000 8>;
+			clocks = <&clkpwr S5P6818_PLL0>;
+			resets = <&rst 54>;
+			#clock-cells = <0>;
+			status = "disabled";
+		};
+
+		uart4: serial@c006d000 {
+			compatible = "nexell,s5p6818-uart";
+			reg = <0xc006d000 0x1000>;
+			interrupts = <GIC_SPI 10 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&uart4_clk>, <&uart4_clk>;
+			clock-names = "uart", "clk_uart_baud0";
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart4_pins>;
+			status = "disabled";
+		};
+
+		uart5_clk: clock-controller@c00b1000 {
+			compatible = "nexell,s5p6818-uart-clock";
+			reg = <0xc00b1000 8>;
+			clocks = <&clkpwr S5P6818_PLL0>;
+			resets = <&rst 55>;
+			#clock-cells = <0>;
+			status = "disabled";
+		};
+
+		uart5: serial@c006f000 {
+			compatible = "nexell,s5p6818-uart";
+			reg = <0xc006f000 0x1000>;
+			interrupts = <GIC_SPI 11 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&uart5_clk>, <&uart5_clk>;
+			clock-names = "uart", "clk_uart_baud0";
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart5_pins>;
+			status = "disabled";
+		};
+
+		adc@c0053000 {
+			compatible = "nexell,s5p6818-adc";
+			reg = <0xc0053000 0x14>;
+			clocks = <&clkpwr S5P6818_PCLK>;
+			resets = <&rst 60>;
+			#io-channel-cells = <1>;
+		};
+
+		efuse@c0067000 {
+			compatible = "nexell,s5p6818-ecid";
+			reg = <0xc0067000 0x10>;
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				asv: bin@4 {
+					reg = <4 8>;
+				};
+			};
+		};
+
+		otg_phy: phy@c0011030 {
+			compatible = "nexell,s5p6818-usb2-phy";
+			reg = <0xc0011030 0x10>;
+			#phy-cells = <0>;
+		};
+
+		usb@c0040000 {
+			compatible = "nexell,s5p6818-dwc2", "snps,dwc2";
+			reg = <0xc0040000 0x11000>;
+			interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&usb_clk>;
+			clock-names = "otg";
+			resets = <&rst 57>;
+			reset-names = "dwc2";
+			phys = <&otg_phy>;
+			phy-names = "usb2-phy";
+			dr_mode = "peripheral";
+			g-np-tx-fifo-size = <768>;
+		};
+
 		clkpwr: cpufreq@c0010000 {
+			nvmem-cells = <&asv>;
+			nvmem-cell-names = "asv";
 			compatible = "nexell,s5p6818-clkpwr", "king,king6818-cpufreq";
 			#clock-cells = <1>;
 			clocks = <&xtal>;
@@ -420,7 +644,7 @@
 				};
 				map1 {
 					trip = <&hot>;
-					cooling-device = <&cpu0 8 10>;
+					cooling-device = <&cpu0 7 THERMAL_NO_LIMIT>;
 				};
 			};
 		};
