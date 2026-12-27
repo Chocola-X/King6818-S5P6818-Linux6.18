@@ -303,7 +303,15 @@ static void dwc2_set_stm32mp15_hsotg_params(struct dwc2_hsotg *hsotg)
 	p->hird_threshold_en = false;
 }
 
+static void dwc2_set_s5p6818_params(struct dwc2_hsotg *hsotg)
+{
+	/* Core 2.93a predates BESL. Use the BSP's buffer DMA mode. */
+	hsotg->params.besl = false;
+	hsotg->params.g_dma_desc = false;
+}
+
 const struct of_device_id dwc2_of_match_table[] = {
+	{ .compatible = "nexell,s5p6818-dwc2", .data = dwc2_set_s5p6818_params },
 	{ .compatible = "brcm,bcm2835-usb", .data = dwc2_set_bcm_params },
 	{ .compatible = "hisilicon,hi6220-usb", .data = dwc2_set_his_params },
 	{ .compatible = "ingenic,jz4775-otg", .data = dwc2_set_jz4775_params },

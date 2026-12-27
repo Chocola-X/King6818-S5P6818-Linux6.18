@@ -131,4 +131,14 @@ source "drivers/phy/ti/Kconfig"
 source "drivers/phy/intel/Kconfig"
 source "drivers/phy/xilinx/Kconfig"
 
+config PHY_S5P6818_USB2
+	tristate "Nexell S5P6818 USB2 device PHY"
+	depends on OF && (ARCH_NEXELL || COMPILE_TEST)
+	select GENERIC_PHY
+	help
+	  Enable the USB2 device PHY on Nexell S5P6818 systems.
+	  This controls the 16-bit UTMI interface of the OTG controller.
+	  The separate USB host PHY does not depend on this driver.
+	  If built as a module, it will be called phy-s5p6818-usb2.
+
 endmenu

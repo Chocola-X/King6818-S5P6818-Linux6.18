@@ -42,3 +42,4 @@ obj-y					+= allwinner/	\
 					   tegra/	\
 					   ti/		\
 					   xilinx/
+obj-$(CONFIG_PHY_S5P6818_USB2) += phy-s5p6818-usb2.o
