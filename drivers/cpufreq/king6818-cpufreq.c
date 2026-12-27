@@ -7,6 +7,7 @@
 #include <linux/clk.h>
 #include <linux/cpufreq.h>
 #include <linux/regulator/consumer.h>
+#include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
@@ -188,6 +189,33 @@ static void king_clk_put(void *data)
 	clk_put(data);
 }
 
+/* Nexell 4.4 s5p6818-cpufreq.h. Both fuse fields are bit-reversed. */
+static int king_asv_level(u32 bin, u32 fuse)
+{
+	static const u8 ids_limit[] = { 6, 15, 38, 78 };
+	static const u8 ro_limit[] = { 90, 130, 170, 200 };
+	u8 ids = bitrev8(bin >> 16), ro = bitrev8(bin >> 24);
+	int i;
+
+	if (fuse == U32_MAX)
+		return -EINVAL;
+	if (fuse & BIT(0)) {
+		int group = bitrev8(fuse & 0xf0);
+		int shift = bitrev8(fuse & 0x0e) >> 4;
+		int level = max(group - shift, 0);
+
+		return level <= ARRAY_SIZE(ids_limit) ? level : -EINVAL;
+	}
+	if (!ids || !ro || ids == U8_MAX || ro == U8_MAX)
+		return -EINVAL;
+
+	/* The slower of IDS and RO determines the voltage table. */
+	for (i = 0; i < ARRAY_SIZE(ids_limit); i++)
+		if (ids <= ids_limit[i] || ro <= ro_limit[i])
+			break;
+	return i;
+}
+
 static int king_probe(struct platform_device *pdev)
 {
 	struct of_phandle_args spec = {
@@ -196,25 +224,49 @@ static int king_probe(struct platform_device *pdev)
 		.args = { S5P6818_PLL1 },
 	};
 	void __iomem *uart, *sd, *ecid;
-	u32 bin, fused;
-	int i, ret;
+	u32 bin, fuse;
+	unsigned int limit = max_mhz;
+	int i, level, ret;
 
 	if (max_mhz != 1200 && max_mhz != 1400 &&
 	    !(IS_ENABLED(CONFIG_KING6818_OC_1500) && max_mhz == 1500))
 		return -EINVAL;
 	/* The default governor may immediately request a thermally gated OPP. */
-	if (max_mhz > 1200 && IS_ERR(thermal_zone_get_zone_by_name("cpu0-thermal")))
+	if (IS_ERR(thermal_zone_get_zone_by_name("cpu0-thermal")))
 		return -EPROBE_DEFER;
 
 	/* Same IDS/RO bit order as nxp_cpu_id_ecid and s5p6818-cpufreq.h. */
-	ecid = ioremap(0xc0067000, 12);
-	if (!ecid)
-		return -ENOMEM;
-	bin = readl(ecid + 4);
-	fused = readl(ecid + 8) & 1;
-	iounmap(ecid);
-	if (fused || bitrev8(bin >> 16) != 11 || bitrev8(bin >> 24) != 100)
-		return dev_err_probe(&pdev->dev, -ENODEV, "untested ASV sample\n");
+	if (device_property_present(&pdev->dev, "nvmem-cells")) {
+		u64 asv;
+
+		ret = nvmem_cell_read_u64(&pdev->dev, "asv", &asv);
+		if (ret)
+			return dev_err_probe(&pdev->dev, ret, "ASV cell unavailable\n");
+		bin = lower_32_bits(asv);
+		fuse = upper_32_bits(asv);
+	} else {
+		/* Compatibility with the original SD and eMMC device trees. */
+		ecid = ioremap(0xc0067000, 12);
+		if (!ecid)
+			return -ENOMEM;
+		bin = readl(ecid + 4);
+		fuse = readl(ecid + 8);
+		iounmap(ecid);
+	}
+	level = king_asv_level(bin, fuse);
+	if (level < 0)
+		return dev_err_probe(&pdev->dev, level, "invalid ASV data\n");
+	if ((fuse & BIT(0)) || bitrev8(bin >> 16) != 11 || bitrev8(bin >> 24) != 100) {
+		/*
+		 * At 1.20 V, level 0 needs 1.225 V for 1200 MHz but only
+		 * 1.175 V for 1100 MHz. Never raise the rail or expose boost
+		 * for other samples, even if the bootloader requests it.
+		 */
+		limit = level ? 1200 : 1100;
+		if (lab)
+			return dev_err_probe(&pdev->dev, -EINVAL, "lab mode unavailable\n");
+	}
+	dev_info(&pdev->dev, "ASV level %d, limit %u MHz\n", level, limit);
 
 	cpu_pll = of_clk_get_from_provider(&spec);
 	if (IS_ERR(cpu_pll))
@@ -266,8 +318,8 @@ static int king_probe(struct platform_device *pdev)
 	    regulator_get_voltage(cpu_supply) != 1200000)
 		return dev_err_probe(&pdev->dev, -EIO, "expected AXP228 DCDC2 1200 mV\n");
 	dev_info(&pdev->dev, "AXP228 DCDC2 1200 mV, PLL1 800 MHz, lab=%d, max=%u\n",
-		 lab, max_mhz);
-	for (i = 0; i <= (max_mhz - 400) / 100; i++) {
+		 lab, limit);
+	for (i = 0; i <= (limit - 400) / 100; i++) {
 		rates[i].frequency = 400000 + i * 100000;
 		rates[i].flags = (lab && i >= 9) || i >= 11 ? CPUFREQ_BOOST_FREQ : 0;
 	}
@@ -275,7 +327,7 @@ static int king_probe(struct platform_device *pdev)
 	ret = device_create_file(&pdev->dev, &dev_attr_dcdc2_mv);
 	if (!ret) {
 		/* Keep the validated voltage table independent of boost policy. */
-		king_driver.boost_enabled = overclock && max_mhz == 1500 && !lab;
+		king_driver.boost_enabled = overclock && limit == 1500 && !lab;
 		dev_info(&pdev->dev, "initial 1500 MHz boost: %s\n",
 			 king_driver.boost_enabled ? "on" : "off");
 		ret = cpufreq_register_driver(&king_driver);

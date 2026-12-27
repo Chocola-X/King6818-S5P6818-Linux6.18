@@ -1879,4 +1879,13 @@ config XILINX_AMS
 	  The driver can also be built as a module. If so, the module will be called
 	  xilinx-ams.
 
+config S5P6818_ADC
+	tristate "Nexell S5P6818 SAR ADC"
+	depends on OF && (ARCH_NEXELL || COMPILE_TEST)
+	help
+	  Enable the SAR ADC on Nexell S5P6818 systems.
+	  Expose eight 12-bit voltage inputs through the IIO direct-mode
+	  interface. The driver polls for completion of each conversion.
+	  If built as a module, it will be called s5p6818-adc.
+
 endmenu

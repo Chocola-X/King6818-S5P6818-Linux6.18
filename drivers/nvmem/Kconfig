@@ -474,4 +474,13 @@ config NVMEM_QORIQ_EFUSE
 	  This driver can also be built as a module. If so, the module
 	  will be called nvmem_qoriq_efuse.
 
+config NVMEM_S5P6818
+	tristate "Nexell S5P6818 read-only chip identification"
+	depends on OF && (ARCH_NEXELL || COMPILE_TEST)
+	help
+	  Enable the read-only chip identification on Nexell S5P6818 systems.
+	  Expose the four identification words through NVMEM. CPUFreq
+	  uses the ASV cell to select a frequency limit for the CPU rail.
+	  If built as a module, it will be called s5p6818-ecid.
+
 endif
