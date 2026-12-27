@@ -41,3 +41,9 @@ SD 和 eMMC 使用 MBR。前 4 MiB 包含分区表和固件，第一分区是 32
 ## CI 失败日志
 
 在 Actions 的运行详情页下载 `logs-platform-尝试编号` 或 `logs-发行版-版本-尝试编号`，保留 7 天。按失败阶段查看编译日志、制包日志、冒烟测试输出、QEMU 串口 `system.log` 和 `target.log`、SSH 重试记录。只有执行到对应阶段才会生成该日志。诊断包独立于 Release，不含虚拟磁盘。
+
+## Chocola 启动画面
+
+Debian 13 和 AlmaLinux 9 桌面版在构建根文件系统时拉取 [Chocola 主题](https://github.com/Chocola-X/plymouth-theme-nekopara-chocola) 默认分支，将实际提交号记录在 VERSIONS。仅安装主题描述和 PNG，使用发行版的 Plymouth two-step 插件。Alpine 和基础版不拉取主题。
+
+U-Boot 和最早期内核画面不变。挂载根分区后，systemd 启动 Plymouth，进入 LightDM 前释放显卡。Debian 会安装 initramfs-tools 依赖，启动仍直接使用根分区，不加载 initramfs。自动刷写 eMMC 时保留控制台，QEMU 无板级帧缓冲时跳过动画。实板可用 `journalctl -b -u plymouth-start -u king-xorg -u lightdm` 核对启动顺序。

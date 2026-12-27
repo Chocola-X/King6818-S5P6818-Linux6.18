@@ -70,6 +70,15 @@ run() {
         test ! -e /opt/king-install/armed
         id -nG neko | grep -Ew "sudo|wheel"
         test -e /lib/modules/$(uname -r)/king6818-cpufreq.ko'
+    if [[ $profile == desktop && ( $distro == debian13 || $distro == alma9 ) ]]; then
+        remote 'set -e
+            grep -Fxq Theme=chocola /etc/plymouth/plymouthd.conf
+            test -s /usr/share/plymouth/themes/chocola/images/animation-00.png
+            test -s /usr/share/plymouth/themes/chocola/images/progress-00.png
+            test -s /etc/systemd/system/plymouth-start.service.d/king6818.conf'
+    else
+        remote 'test ! -e /usr/share/plymouth/themes/chocola/chocola.plymouth'
+    fi
     if [[ $profile == desktop ]]; then
         remote 'test -s /usr/share/backgrounds/king6818.jpeg && command -v startxfce4 && command -v lightdm'
     else

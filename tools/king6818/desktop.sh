@@ -71,3 +71,21 @@ cat >/etc/profile.d/king-input.sh <<'END'
 export GTK_IM_MODULE=ibus QT_IM_MODULE=ibus XMODIFIERS=@im=ibus
 END
 for program in startxfce4 xfconf-query lightdm ibus-daemon; do command -v "$program"; done
+
+if [[ $DISTRO == debian13 || $DISTRO == alma9 ]]; then
+    theme=/usr/share/plymouth/themes/chocola
+    mkdir -p "$theme/images" /etc/plymouth
+    install -m644 /board/chocola/chocola.plymouth "$theme/"
+    install -m644 /board/chocola/images/*.png "$theme/images/"
+    printf '[Daemon]\nTheme=chocola\nShowDelay=0\n' >/etc/plymouth/plymouthd.conf
+    install -Dm644 /king/system/plymouth-start.conf \
+        /etc/systemd/system/plymouth-start.service.d/king6818.conf
+    test -x /usr/sbin/plymouthd
+    test -x /usr/bin/plymouth
+    plugins=/usr/lib/aarch64-linux-gnu/plymouth
+    if [[ $DISTRO == alma9 ]]; then plugins=/usr/lib64/plymouth; fi
+    test -s "$plugins/two-step.so"
+    test -s "$plugins/renderers/drm.so"
+    test -s "$plugins/renderers/frame-buffer.so"
+    test -e /usr/lib/systemd/system/sysinit.target.wants/plymouth-start.service
+fi

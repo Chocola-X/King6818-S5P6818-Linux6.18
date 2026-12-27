@@ -1,8 +1,10 @@
 [Unit]
 Description=Select the KING6818 HDMI DRM device
 Before=lightdm.service display-manager.service
-After=king-cpus.service
+After=king-cpus.service plymouth-start.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/xorg-prepare
+# Release DRM before LightDM starts X, even if it lacks Plymouth support.
+ExecStartPost=-/usr/bin/plymouth quit

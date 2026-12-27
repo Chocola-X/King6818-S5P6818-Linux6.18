@@ -11,6 +11,9 @@ esac
 [[ $PROFILE == minimal || $PROFILE == desktop ]]
 docker pull --platform linux/arm64 "$base"
 docker image inspect --format '{{index .RepoDigests 0}}' "$base" >base.version
+if [[ $PROFILE == desktop && ( $DISTRO == debian13 || $DISTRO == alma9 ) ]]; then
+    bash "$here/fetch-chocola.sh"
+fi
 if [[ $DISTRO == alma9 ]]; then
     # The EL9 linux-firmware RPM alone is over 700 MB. Only ship the board files.
     curl -fLsS --retry 3 https://deb.debian.org/debian/pool/non-free-firmware/f/firmware-nonfree/firmware-realtek_20250410-2_all.deb -o rtl.deb
