@@ -80,7 +80,12 @@ run() {
         remote 'test ! -e /usr/share/plymouth/themes/chocola/chocola.plymouth'
     fi
     if [[ $profile == desktop ]]; then
-        remote 'test -s /usr/share/backgrounds/king6818.jpeg && command -v startxfce4 && command -v lightdm'
+        remote 'set -e
+            test -s /usr/share/backgrounds/king6818.jpeg
+            test /usr/share/backgrounds/xfce/xfce-x.svg -ef /usr/share/backgrounds/king6818.jpeg
+            grep -q king6818.jpeg /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
+            command -v startxfce4
+            command -v lightdm'
     else
         remote 'test ! -e /usr/share/backgrounds/king6818.jpeg'
     fi
@@ -116,6 +121,9 @@ preflight
 write_system
 mount -o ro "${dev}2" /media
 test -s /media/opt/king-install/armed
+test -x /media/opt/king-install/install-ui
+test "$(readlink /media/etc/systemd/system/default.target)" = /usr/lib/systemd/system/multi-user.target
+test "$(readlink /media/etc/systemd/system/getty@tty1.service)" = /dev/null
 test "$(df -B1 --output=size /media | tail -1)" -gt 2200000000
 (cd /media/opt/king-install; sha256sum -c SHA256SUMS)
 umount /media

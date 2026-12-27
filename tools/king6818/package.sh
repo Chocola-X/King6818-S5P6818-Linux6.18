@@ -54,6 +54,7 @@ done
 "$here/rootfs.sh"
 xz -6 -T2 -c root.ext4 >"$name/root.ext4.xz"
 unlink root.ext4
+cp install-ui install.bgra.xz "$name/"
 cp "$here"/{flash.sh,write.sh,install-emmc.sh,README.md} "$name/"
 {
     echo "linux=$(git -C "$here" rev-parse HEAD)"
@@ -62,7 +63,7 @@ cp "$here"/{flash.sh,write.sh,install-emmc.sh,README.md} "$name/"
     echo "variant=$DISTRO-$PROFILE"
     cat base.version
 } >"$name/VERSIONS"
-(cd "$name"; sha256sum *.sh *.fw *.xz README.md VERSIONS >SHA256SUMS)
+(cd "$name"; sha256sum install-ui *.sh *.fw *.xz README.md VERSIONS >SHA256SUMS)
 tar --owner=0 --group=0 -cf - "$name" | gzip -1 >"dist/$name.tar.gz"
 unlink "$name/root.ext4.xz"
 bytes=$(stat -c%s "dist/$name.tar.gz")

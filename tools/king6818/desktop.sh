@@ -4,6 +4,7 @@ set -euo pipefail
 mkdir -p /etc/lightdm/lightdm.conf.d /etc/X11/xorg.conf.d /usr/share/backgrounds \
     /var/lib/lightdm /etc/xdg/autostart /etc/profile.d
 install -m644 /king/art/background.jpeg /usr/share/backgrounds/king6818.jpeg
+/bin/bash /king/wallpaper.sh
 install -m755 /king/system/xorg-prepare /king/system/king-desktop /usr/local/sbin/
 # Reuse the distro's button artwork and recolor its symbolic XPM palette.
 theme=/usr/share/themes/King-Sakura/xfwm4

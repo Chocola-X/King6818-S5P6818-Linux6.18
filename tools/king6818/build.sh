@@ -31,5 +31,6 @@ cp linux/modules.builtin{,.modinfo} "$mods/"
 depmod -b stage "$ver"
 grep -q 's5p6818_tmu' "$mods/modules.alias"
 python3 "$here/../../drivers/media/platform/chips-media/coda/s5p6818-fw.py" coda.bin
-tar cf shared.tar fw/{sd,emmc} stage/lib/modules coda.bin linux/include/config/kernel.release \
+bash "$here/build-install-ui.sh"
+tar cf shared.tar install-ui install.bgra.xz fw/{sd,emmc} stage/lib/modules coda.bin linux/include/config/kernel.release \
     linux/arch/arm64/boot/{Image,Image.gz,dts/nexell/s5p6818-king6818-{sd,emmc}.dtb}

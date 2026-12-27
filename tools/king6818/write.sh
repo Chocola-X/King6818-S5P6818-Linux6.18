@@ -40,6 +40,17 @@ preflight() {
     (( size >= required )) || die "Need at least $required sectors for this package"
     xz -t "$target.boot.xz" root.ext4.xz
 }
+# Only the board-side installer defines install_log and opens the framebuffer.
+progress() {
+    if declare -F install_log >/dev/null; then install_log "$1"; else echo "$1"; fi
+}
+root_stream() {
+    if declare -F install_log >/dev/null; then
+        xz -dc root.ext4.xz | ./install-ui stream "$1" "$root_bytes" "${messages[@]}"
+    else
+        xz -dc root.ext4.xz
+    fi
+}
 write_system() {
     local id part boot root i
     case "$target" in
@@ -52,6 +63,7 @@ write_system() {
     boot=${part}1
     root=${part}2
     idle
+    progress "[2/6] Creating partitions on $dev"
     sfdisk --wipe always --wipe-partitions always "$dev" <<END
 label: dos
 label-id: 0x$id
@@ -68,18 +80,22 @@ END
     test "$(cat /sys/class/block/${root##*/}/start)" = 73728
     (( $(blockdev --getsz "$root") >= root_bytes/512 ))
     idle
+    progress "[3/6] Writing U-Boot and Linux boot partition"
     dd if="$target.fw" of="$dev" bs=512 seek=1 conv=notrunc,fsync status=none
     xz -dc "$target.boot.xz" >"$boot"
-    xz -dc root.ext4.xz >"$root"
+    progress "[4/6] Writing root filesystem. Keep power connected."
+    root_stream Write >"$root"
     sync
     blockdev --flushbufs "$boot"
     blockdev --flushbufs "$root"
     blockdev --flushbufs "$dev"
+    progress "[5/6] Reading back firmware and partitions"
     cmp -i 0:512 -n 4193792 "$target.fw" "$dev"
     xz -dc "$target.boot.xz" | cmp -n 33554432 - "$boot"
-    xz -dc root.ext4.xz | cmp -n "$root_bytes" - "$root"
+    root_stream Verify | cmp -n "$root_bytes" - "$root"
     e2fsck -fn "$boot"
     e2fsck -fn "$root"
+    progress "[6/6] Expanding root filesystem and checking mounts"
     tune2fs -U random "$root"
     resize2fs "$root"
     # The EXIT trap must still see this path after unwinding the function.
@@ -96,8 +112,22 @@ END
     if [[ $target == sd && $mode == --emmc ]]; then
         local dst=$dir/opt/king-install
         install -d -m700 "$dst"
-        cp write.sh install-emmc.sh emmc.fw emmc.boot.xz root.ext4.xz "$dst/"
-        grep -E '  (write.sh|install-emmc.sh|emmc.fw|emmc.boot.xz|root.ext4.xz)$' SHA256SUMS >"$dst/SHA256SUMS"
+        # Modify the SD copy only. The compressed eMMC payload stays pristine.
+        if [[ -d $dir/etc/systemd/system && ! -d $dir/etc/runlevels/default ]]; then
+            local units=$dir/etc/systemd/system unit
+            ln -sfn /usr/lib/systemd/system/multi-user.target "$units/default.target"
+            for unit in lightdm display-manager king-status king-xorg getty@tty1 plymouth-start; do
+                ln -sfn /dev/null "$units/$unit.service"
+            done
+        elif [[ -d $dir/etc/runlevels/default ]]; then
+            rm -f "$dir/etc/runlevels/default/lightdm"
+            sed -i '/^tty1::/d' "$dir/etc/inittab"
+        else
+            die 'Unknown installer init system'
+        fi
+        cp install-ui install.bgra.xz VERSIONS write.sh install-emmc.sh emmc.fw emmc.boot.xz root.ext4.xz "$dst/"
+        chmod 755 "$dst/install-ui"
+        grep -E '  (install-ui|install.bgra.xz|VERSIONS|write.sh|install-emmc.sh|emmc.fw|emmc.boot.xz|root.ext4.xz)$' SHA256SUMS >"$dst/SHA256SUMS"
         (cd "$dst"; sha256sum -c SHA256SUMS)
         sync
         echo KING6818-EMMC >"$dst/armed"

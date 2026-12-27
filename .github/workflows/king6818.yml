@@ -24,7 +24,7 @@ jobs:
           exec > >(tee "$RUNNER_TEMP/platform.log") 2>&1
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential git bc bison flex pkg-config \
-            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libssl-dev libelf-dev \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross binutils-aarch64-linux-gnu libssl-dev libelf-dev \
             device-tree-compiler python3 imagemagick kmod
           ./tools/king6818/build.sh "$RUNNER_TEMP/king"
       - name: Collect failure diagnostics
@@ -128,5 +128,5 @@ jobs:
           sha256sum *.tar.gz VERSIONS >SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "KING6818 arm64 · $TAG" \
-            --notes 'Minimal and Xfce for Debian, Alpine and AlmaLinux. --emmc erases eMMC on boot. Public password for root and neko is www.nekopara.uk. Isolate the board and change both immediately.' \
+            --notes 'Minimal and Xfce for Debian, Alpine and AlmaLinux. --emmc erases eMMC after a 10-second cancellation window. Public password for root and neko is www.nekopara.uk. Isolate the board and change both immediately.' \
             *.tar.gz SHA256SUMS VERSIONS

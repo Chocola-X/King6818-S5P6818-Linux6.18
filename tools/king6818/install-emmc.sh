@@ -5,8 +5,30 @@ export LC_ALL=C
 cd /opt/king-install
 [[ $(cat armed) == KING6818-EMMC ]]
 exec > >(tee -a install.log) 2>&1
-trap 'echo "INSTALL FAILED at line $LINENO. Review /opt/king-install/install.log"; sync' ERR
 source ./write.sh
+messages=()
+install_log() {
+    echo "$1"
+    messages+=("$1")
+    ./install-ui show "${messages[@]}"
+}
+finish() {
+    local result=$?
+    trap - EXIT
+    set +e
+    if (( result )); then
+        echo "INSTALL FAILED (exit $result)"
+        ./install-ui show "${messages[@]}" "FAILED. Check /opt/king-install/install.log"
+        sync
+        sleep 10
+    fi
+    ./install-ui text
+    exit "$result"
+}
+# Keep the VT open between log updates. A missing console never authorizes a write.
+exec 9<>/dev/tty1
+grep -E '  (install-ui|install.bgra.xz|VERSIONS)$' SHA256SUMS | sha256sum -c -
+trap finish EXIT
 [[ $(tr -d '\0' </sys/firmware/devicetree/base/model) == KING6818 ]]
 grep -Fxq king,king6818 < <(tr '\0' '\n' </sys/firmware/devicetree/base/compatible)
 [[ $(findmnt -nro SOURCE /) == /dev/mmcblk0p2 && $(findmnt -nro PARTUUID /) == 68181301-02 ]]
@@ -16,13 +38,31 @@ grep -Fxq king,king6818 < <(tr '\0' '\n' </sys/firmware/devicetree/base/compatib
 resolution=$(sed -n 's/^resolution=//p' /boot/king/boot.ini)
 target=emmc
 dev=/dev/mmcblk1
-preflight
-# Consume the request durably before the first write, even if power is lost.
-mv armed consumed
-sync
-echo 'Writing KING6818 eMMC. Do not disconnect power.'
-write_system
-echo 'eMMC verified. Power off, remove the SD card, then power on.'
-touch complete
-sync
+modprobe s5p6818 || :
+if command -v udevadm >/dev/null; then udevadm settle --timeout=10 || :; fi
+xz -dc install.bgra.xz >/run/king-install.bgra
+variant=$(sed -n 's/^variant=//p' VERSIONS)
+messages=("KING6818  |  SD -> eMMC  |  $variant  |  $resolution"
+          "Target: $dev   $(( $(blockdev --getsize64 "$dev") / 1048576 )) MiB"
+          "WARNING: ALL DATA ON eMMC WILL BE ERASED.")
+printf '%s\n' "${messages[@]}"
+if ./install-ui wait "${messages[@]}"; then
+    # Never automatically retry an interrupted or failed write.
+    mv armed consumed
+    sync
+    install_log "[1/6] Checking package, capacity and target. Do not unplug."
+    preflight
+    # Isolate the writer's mount cleanup trap from the console cleanup.
+    ( write_system )
+    touch complete
+    sync
+    install_log "VERIFIED. Shutting down. Remove SD after power-off, then boot."
+else
+    rc=$?
+    [[ $rc == 2 ]] || exit 1
+    mv armed cancelled
+    sync
+    install_log "CANCELLED. eMMC unchanged. Shutting down."
+fi
+sleep 6
 if command -v systemctl >/dev/null; then systemctl --no-block poweroff; else poweroff; fi

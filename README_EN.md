@@ -63,7 +63,7 @@ The KING6818 is a Rongpin S5P6818 development board. The FriendlyELEC 4.4 kernel
 | Item | Notes |
 |------|-------|
 | **CPU voltage** | 1.5 GHz boost requires AXP228 DCDC2 raise; 1.6 GHz unstable, reverted |
-| **eMMC installation** | `--emmc` mode auto-erases onboard eMMC, no second confirmation |
+| **eMMC installation** | `--emmc` erases onboard eMMC after a 10-second warning unless a key is pressed |
 | **No LCD/touchscreen** | Board has no panel, HDMI output only |
 | **No camera** | Board has no camera interface |
 | **Environment** | U-Boot uses volatile environment (not persisted to MMC) |
@@ -97,7 +97,7 @@ sudo ./flash.sh /dev/sdX --sd --resolution 720p  # Specify HDMI resolution
 ```
 
 - `--sd`: Run from SD card, does not touch eMMC
-- `--emmc`: **Booting this card auto-erases onboard eMMC and installs the system**, then powers off
+- `--emmc`: **Press any key during the 10-second installer countdown to cancel. Otherwise the board erases eMMC and installs the system**, then powers off
 - Default resolution 1080p60, optional 720p60
 - Initial password (root/neko): `www.nekopara.uk`, **change immediately**
 - Desktop profile uses LightDM + Xfce with browser/terminal/pinyin etc.

@@ -7,9 +7,10 @@ depend() {
 start() {
     /usr/local/sbin/king-start || return 1
     /usr/local/sbin/king-zram || ewarn "No zram"
-    if [ -x /usr/local/sbin/xorg-prepare ]; then /usr/local/sbin/xorg-prepare; fi
     if [ -f /opt/king-install/armed ]; then
         /bin/bash /opt/king-install/install-emmc.sh || return 1
+    elif [ ! -d /opt/king-install ] && [ -x /usr/local/sbin/xorg-prepare ]; then
+        /usr/local/sbin/xorg-prepare
     fi
 }
 stop() {

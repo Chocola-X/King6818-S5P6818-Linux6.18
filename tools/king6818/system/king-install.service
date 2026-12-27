@@ -8,6 +8,6 @@ RequiresMountsFor=/boot/king
 Type=oneshot
 WorkingDirectory=/opt/king-install
 ExecStart=/bin/bash ./install-emmc.sh
-StandardOutput=journal+console
+StandardOutput=journal
 StandardError=journal+console
 TimeoutStartSec=30min

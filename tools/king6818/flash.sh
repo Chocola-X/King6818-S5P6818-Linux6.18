@@ -34,7 +34,7 @@ lsblk -o PATH,SIZE,MODEL,TYPE,MOUNTPOINTS "$dev"
 echo "HDMI: $resolution at 60 Hz"
 echo "WARNING: This will erase the entire SD card $dev."
 if [[ $mode == --emmc ]]; then
-    echo 'WARNING: Booting this card will also ERASE THE BOARD eMMC automatically!'
+    echo 'WARNING: Booting this card ERASES BOARD eMMC unless cancelled by key within 10 seconds!'
 fi
 read -r -p "Type ERASE $dev $mode to proceed: " answer </dev/tty
 [[ $answer == "ERASE $dev $mode" ]] || die 'Cancelled'
