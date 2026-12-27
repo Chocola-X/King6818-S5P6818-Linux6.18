@@ -305,8 +305,13 @@ static void dwc2_set_stm32mp15_hsotg_params(struct dwc2_hsotg *hsotg)
 
 static void dwc2_set_s5p6818_params(struct dwc2_hsotg *hsotg)
 {
-	/* Core 2.93a predates BESL. Use the BSP's buffer DMA mode. */
+	/* Follow the BSP and avoid LPM during high-speed bulk transfers. */
+	hsotg->params.lpm = false;
+	hsotg->params.lpm_clock_gating = false;
+	hsotg->params.hird_threshold_en = false;
 	hsotg->params.besl = false;
+
+	/* Use buffer DMA on the 2.93a core. */
 	hsotg->params.g_dma_desc = false;
 }
 

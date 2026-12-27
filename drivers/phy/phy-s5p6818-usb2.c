@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Nexell USB2 device PHY. Only TIEOFF words 12..15 belong to this block. */
+/* Nexell USB2 OTG PHY. Only TIEOFF words 12..15 belong to this block. */
+#include <linux/bitfield.h>
 #include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -30,7 +31,9 @@ static int nx_otg_on(struct phy *phy)
 
 	/* Select 16-bit UTMI and sense real VBUS, without driving the port. */
 	nx_update(base + 12, CHARGER_DETECT, 0);
-	nx_update(base + 8, OTG_TUNE | WORD_INTERFACE, WORD_INTERFACE);
+	/* Match the S5P6818 BSP's VBUS comparator setting. */
+	nx_update(base + 8, OTG_TUNE | WORD_INTERFACE,
+		  FIELD_PREP(OTG_TUNE, 3) | WORD_INTERFACE);
 	nx_update(base, SCALE_DOWN, 0);
 	nx_update(ctrl, VBUS_OVERRIDE | POR_ENABLE | POR, POR_ENABLE);
 	udelay(1);
