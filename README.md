@@ -79,16 +79,17 @@ KING6818 是容品的 S5P6818 开发板。FriendlyELEC 提供的 4.4 内核 BSP 
 
 ### 构建矩阵
 
-GitHub Actions 自动构建 6 种刷机包（3 发行版 × 2 配置）：
+GitHub Actions 自动构建 8 种刷机包（4 个系统版本 × 2 配置）：
 
 | 发行版 | Minimal | Desktop (Xfce) |
 |--------|---------|-----------------|
 | Debian 13 | `king6818-debian13-minimal` | `king6818-debian13-desktop` |
+| Debian 12 | `king6818-debian12-minimal` | `king6818-debian12-desktop` |
 | Alpine 3.25 | `king6818-alpine325-minimal` | `king6818-alpine325-desktop` |
 | AlmaLinux 9 | `king6818-alma9-minimal` | `king6818-alma9-desktop` |
 
 - **触发方式**：push、tag、手动 `workflow_dispatch`
-- **tag 触发**：自动发布 GitHub Release，附带全部 6 个包
+- **tag 触发**：自动发布 GitHub Release，附带全部 8 个包
 - **验证**：QEMU smoke test 验证 SD/eMMC 启动
 - **构建流程**：先在 x86 runner 编译内核 + U-Boot，再在 ARM64 runner 打包根文件系统
 

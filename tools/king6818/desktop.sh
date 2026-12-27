@@ -83,7 +83,7 @@ fi
 
 for program in startxfce4 xfconf-query lightdm ibus-daemon; do command -v "$program"; done
 
-if [[ $DISTRO == debian13 || $DISTRO == alma9 ]]; then
+if [[ $DISTRO == debian1[23] || $DISTRO == alma9 ]]; then
     theme=/usr/share/plymouth/themes/chocola
     mkdir -p "$theme/images" /etc/plymouth
     install -m644 /board/chocola/chocola.plymouth "$theme/"

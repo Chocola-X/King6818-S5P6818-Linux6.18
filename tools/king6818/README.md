@@ -4,7 +4,7 @@
 
 ## 选择版本
 
-`debian13`、`alpine325`、`alma9` 分别对应 Debian 13、Alpine 3.25、AlmaLinux 9。每个平台提供 `minimal` 命令行版与 `desktop` 桌面版。压缩包上限 1,900,000,000 字节，安装后的文件系统会更大。每个包都支持下面两种模式。
+`debian13`、`debian12`、`alpine325`、`alma9` 分别对应 Debian 13、Debian 12、Alpine 3.25、AlmaLinux 9。每个平台提供 `minimal` 命令行版与 `desktop` 桌面版。压缩包上限 1,900,000,000 字节，安装后的文件系统会更大。每个包都支持下面两种模式。
 
 桌面版使用 LightDM 和 Xfce，选择 neko 登录。提供浏览器、文件管理器、终端、文本编辑、图片查看、影音播放、中文拼音、网络和音量控制、可移动存储、截图和归档工具。AlmaLinux 使用 bluetoothctl，另两版附带 Blueman。默认壁纸及登录背景来自 art/background.jpeg。首次登录将 Xfce 面板菜单设为浅色，以后可在面板首选项自行修改。
 
@@ -56,7 +56,7 @@ SD 和 eMMC 使用 MBR。前 4 MiB 包含分区表和固件，第一分区是 32
 
 ## Chocola 启动画面
 
-Debian 13 和 AlmaLinux 9 桌面版在构建根文件系统时拉取 [Chocola 主题](https://github.com/Chocola-X/plymouth-theme-nekopara-chocola) 默认分支，将实际提交号记录在 VERSIONS。仅安装主题描述和 PNG，使用发行版的 Plymouth two-step 插件。Alpine 和基础版不拉取主题。
+Debian 12、Debian 13 和 AlmaLinux 9 桌面版在构建根文件系统时拉取 [Chocola 主题](https://github.com/Chocola-X/plymouth-theme-nekopara-chocola) 默认分支，将实际提交号记录在 VERSIONS。仅安装主题描述和 PNG，使用发行版的 Plymouth two-step 插件。Alpine 和基础版不拉取主题。
 
 U-Boot 和最早期内核画面不变。挂载根分区后，systemd 启动 Plymouth，进入 LightDM 前释放显卡。Debian 会安装 initramfs-tools 依赖，启动仍直接使用根分区，不加载 initramfs。自动刷写 eMMC 时保留控制台，QEMU 无板级帧缓冲时跳过动画。实板可用 `journalctl -b -u plymouth-start -u king-xorg -u lightdm` 核对启动顺序。
 

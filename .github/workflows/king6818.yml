@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        distro: [debian13, alpine325, alma9]
+        distro: [debian13, debian12, alpine325, alma9]
         profile: [minimal, desktop]
     env:
       DISTRO: ${{ matrix.distro }}
@@ -110,13 +110,13 @@ jobs:
         with:
           pattern: king6818-*
           path: dist
-      - name: Publish all six verified packages together
+      - name: Publish all eight verified packages together
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          for d in debian13 alpine325 alma9; do
+          for d in debian13 debian12 alpine325 alma9; do
             for p in minimal desktop; do
               dir=king6818-$d-$p
               (cd "$dir" && sha256sum -c SHA256SUMS)
@@ -128,5 +128,5 @@ jobs:
           sha256sum *.tar.gz VERSIONS >SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "KING6818 arm64 · $TAG" \
-            --notes 'Minimal and Xfce for Debian, Alpine and AlmaLinux. Every boot from an --emmc card erases eMMC after a 10-second cancellation window. Public password for root and neko is www.nekopara.uk. Isolate the board and change both immediately.' \
+            --notes 'Minimal and Xfce for Debian 13, Debian 12, Alpine and AlmaLinux. Every boot from an --emmc card erases eMMC after a 10-second cancellation window. Public password for root and neko is www.nekopara.uk. Isolate the board and change both immediately.' \
             *.tar.gz SHA256SUMS VERSIONS

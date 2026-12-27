@@ -72,16 +72,17 @@ The KING6818 is a Rongpin S5P6818 development board. The FriendlyELEC 4.4 kernel
 
 ### Build Matrix
 
-GitHub Actions automatically builds 6 flash packages (3 distros × 2 profiles):
+GitHub Actions automatically builds 8 flash packages (4 OS versions × 2 profiles):
 
 | Distribution | Minimal | Desktop (Xfce) |
 |--------------|---------|-----------------|
 | Debian 13 | `king6818-debian13-minimal` | `king6818-debian13-desktop` |
+| Debian 12 | `king6818-debian12-minimal` | `king6818-debian12-desktop` |
 | Alpine 3.25 | `king6818-alpine325-minimal` | `king6818-alpine325-desktop` |
 | AlmaLinux 9 | `king6818-alma9-minimal` | `king6818-alma9-desktop` |
 
 - **Triggers**: push, tag, manual `workflow_dispatch`
-- **Tag trigger**: Auto-publishes GitHub Release with all 6 packages
+- **Tag trigger**: Auto-publishes GitHub Release with all 8 packages
 - **Verification**: QEMU smoke test validates SD/eMMC boot
 - **Build flow**: Kernel + U-Boot compiled on x86 runner, rootfs packaged on ARM64 runner
 

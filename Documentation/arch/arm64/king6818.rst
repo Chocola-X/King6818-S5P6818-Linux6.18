@@ -192,7 +192,7 @@ Arm64 packages
 --------------
 
 Branch pushes and manual runs build artifacts. Tag pushes publish a single
-release after all six jobs pass. See tools/king6818/README.md for the
+release after all eight jobs pass. See tools/king6818/README.md for the
 destructive installation modes and public initial credentials.
 
 The platform job uses an x86-64 runner to build Linux, modules and both
@@ -208,7 +208,7 @@ listed in .github/workflows/king6818.yml. For example::
     tools/king6818/smoke.sh "$work" debian13 desktop
 
 VERSIONS records both source revisions and the container image digest.
-Each job boots its SD filesystem in QEMU. Debian minimal also tests the
+Each job boots its SD filesystem in QEMU. Both Debian minimal jobs also test the
 shared disk writer and a second boot from the virtual eMMC. Boot ROM,
 physical SD/MMC checks, HDMI, desktop login and power-off need real board
 acceptance. Verify firmware redistribution rights before tagging.

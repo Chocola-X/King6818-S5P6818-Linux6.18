@@ -25,8 +25,8 @@ start=73728, type=83
 END
 xz -dc "$name/root.ext4.xz" | dd of=system bs=1M seek=36 conv=notrunc,sparse status=none
 xz -dc "$name/sd.boot.xz" | dd of=system bs=1M seek=4 conv=notrunc,sparse status=none
-# Exercise the common destructive writer once per matrix on virtual devices only.
-if [[ $distro-$profile == debian13-minimal ]]; then
+# Exercise the common destructive writer on both Debian minimal images on virtual devices only.
+if [[ $distro-$profile == debian1[23]-minimal ]]; then
     mkfs.ext4 -q -F -d "$name" payload 2304M
     truncate -s "$((root_bytes+3221225472))" target
 fi
@@ -70,6 +70,18 @@ run() {
         test ! -e /opt/king-install/armed
         id -nG neko | grep -Ew "sudo|wheel"
         test -e /lib/modules/$(uname -r)/king6818-cpufreq.ko'
+    if [[ $distro == debian12 ]]; then
+        remote 'set -e
+            . /etc/os-release
+            test "$ID" = debian
+            test "$VERSION_CODENAME" = bookworm'
+        if [[ $profile == desktop ]]; then
+            remote 'set -e
+                command -v nm-applet
+                command -v light-locker
+                grep -Fxq /usr/sbin/lightdm /etc/X11/default-display-manager'
+        fi
+    fi
     if [[ $distro == alma9 ]]; then
         remote 'set -e
             systemctl is-active --quiet systemd-logind.service
@@ -86,7 +98,7 @@ run() {
                 "$ld" --library-path "$lib" /usr/bin/python3 -c "import sqlite3; sqlite3.connect(\":memory:\").execute(\"CREATE TABLE t(x TEXT) STRICT\")"'
         fi
     fi
-    if [[ $profile == desktop && ( $distro == debian13 || $distro == alma9 ) ]]; then
+    if [[ $profile == desktop && ( $distro == debian1[23] || $distro == alma9 ) ]]; then
         remote 'set -e
             grep -Fxq Theme=chocola /etc/plymouth/plymouthd.conf
             test -s /usr/share/plymouth/themes/chocola/images/animation-00.png
@@ -120,7 +132,7 @@ stop() {
     wait "$pid"
     trap - EXIT
 }
-if [[ $distro-$profile != debian13-minimal ]]; then
+if [[ $distro-$profile != debian1[23]-minimal ]]; then
     run 68181301 system
     stop
     exit 0

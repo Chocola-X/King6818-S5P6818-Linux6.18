@@ -4,6 +4,7 @@ set -euo pipefail
 here=$(dirname "$(realpath "$0")")
 case "$DISTRO" in
     debian13) base=debian:13-slim ;;
+    debian12) base=debian:12-slim ;;
     alpine325) base=alpine:3.25 ;;
     alma9) base=almalinux:9 ;;
     *) exit 2 ;;
@@ -11,7 +12,7 @@ esac
 [[ $PROFILE == minimal || $PROFILE == desktop ]]
 docker pull --platform linux/arm64 "$base"
 docker image inspect --format '{{index .RepoDigests 0}}' "$base" >base.version
-if [[ $PROFILE == desktop && ( $DISTRO == debian13 || $DISTRO == alma9 ) ]]; then
+if [[ $PROFILE == desktop && ( $DISTRO == debian1[23] || $DISTRO == alma9 ) ]]; then
     bash "$here/fetch-chocola.sh"
 fi
 if [[ $DISTRO == alma9 ]]; then

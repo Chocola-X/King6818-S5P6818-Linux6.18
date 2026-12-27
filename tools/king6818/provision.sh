@@ -8,7 +8,7 @@ if [ "$PROFILE" = desktop ]; then
     set -- "$@" $(cat /king/packages/desktop "/king/packages/$DISTRO.desktop")
 fi
 case "$DISTRO" in
-debian13)
+debian12|debian13)
     export DEBIAN_FRONTEND=noninteractive
     sed -i 's/^Components: main$/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources
     cat >/etc/apt/preferences.d/king6818 <<'PIN'
@@ -136,7 +136,9 @@ END
         enable graphical king-xorg
         ln -sf /usr/lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
         test -e /etc/systemd/system/display-manager.service
-        if [ "$DISTRO" = debian13 ]; then echo /usr/sbin/lightdm >/etc/X11/default-display-manager; fi
+        case "$DISTRO" in
+            debian12|debian13) echo /usr/sbin/lightdm >/etc/X11/default-display-manager ;;
+        esac
         systemctl --root=/ set-default graphical.target
     else
         systemctl --root=/ set-default multi-user.target
