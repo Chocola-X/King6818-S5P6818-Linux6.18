@@ -63,6 +63,42 @@ U-Boot 和最早期内核画面不变。挂载根分区后，systemd 启动 Plym
 - 外设编号按设备树别名分配。UART0 保留控制台，UART1–3 为 `/dev/ttySAC1` 至 `/dev/ttySAC3`。UART4/5 复用 B28–B31，确认板级连线后再同时启用对应的时钟和串口节点。
 - SPI0 和 PWM 有控制器驱动。默认不改共用引脚。接入外设时在相应控制器配置 `pinctrl-names = "default";`，将 `pinctrl-0` 指向 `<&spi0_pins>` 或 `<&pwm0_pins>`。SPI0 用 C29、C30、C31、D0，PWM0 用 D1。先核对 MCU、LCD 与触摸接口是否占用。SPI0 采用轮询和单级分频，最低 1.5625 MHz，需另定义真实从设备。
 - IIO 通过 `/sys/bus/iio/devices/iio:device*/name` 查找 `s5p6818-adc`，勿写死设备编号。读取 `in_voltageN_raw` 乘以 `in_voltage_scale` 得到标称毫伏值，参考电压为 1.8 V。C24 状态灯使用 `/sys/class/leds/green:status`，默认保留启动电平。
-- DWC2 仅作为 USB 设备使用，默认不绑定功能，不输出 VBUS。可用 configfs 配置 ACM、ECM 或大容量存储。不要把已挂载的块设备交给大容量存储功能。USB 主机继续由 EHCI 驱动。
+- Micro USB 由 DWC2 按 ID 线选择角色。普通数据线连接电脑时默认不绑定功能，可用 configfs 配置 ACM、ECM 或大容量存储。勿导出已挂载的块设备。接地 ID 的 OTG 转接头用于主机模式，实物枚举待验。两个 USB-A 口仍走 EHCI。
 - 内核提供 NFSv3/v4、SMB2/3 客户端，禁用 CIFS 不安全旧协议。桌面配方包含挂载工具和 ethtool，最小系统按需安装 cifs-utils 及 Debian 的 nfs-common 或 Alpine/AlmaLinux 的 nfs-utils。
 - CPUFreq 从只读 ECID 读取分档。原有 IDS=11、RO=100 且未熔丝分组的配置保留原频率表。其他有效分组固定使用 1.20 V，0 组上限 1.1 GHz，1–4 组上限 1.2 GHz，不开放 boost。该识别条件不能区分同档同读数的两颗芯片。无效分档拒绝调频。
+
+### Micro USB 串口自测
+
+升级前先拔掉 Micro USB 数据线，成套更新内核、模块及对应启动介质的 DTB。旧版内核会在启动时拉高 C28。保持开发板独立供电，用普通数据线连接电脑，勿使用双公头线连接两个主机。
+
+在板端以 root 执行。仅用于临时自测，先确认没有其他 Gadget 占用控制器。示例使用 Linux 测试设备标识，产品部署需使用自己的 VID/PID。
+
+```sh
+(
+    set -e
+    modprobe libcomposite
+    mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
+    cd /sys/kernel/config/usb_gadget
+    mkdir kingtest
+    cd kingtest
+    echo 0x1d6b >idVendor
+    echo 0x0104 >idProduct
+    mkdir configs/c.1 functions/acm.usb0
+    ln -s functions/acm.usb0 configs/c.1
+    echo c0040000.usb >UDC
+)
+```
+
+板端串口为 `/dev/ttyGS0`，Linux 电脑端通常为 `/dev/ttyACM0`。查看 `/sys/class/udc/c0040000.usb/state` 和 `current_speed`，正常枚举后应为 `configured` 和 `high-speed`。此串口不自动提供登录终端。关闭两端串口后在板端清理。
+
+```sh
+(
+    set -e
+    cd /sys/kernel/config/usb_gadget/kingtest
+    echo "" >UDC
+    unlink configs/c.1/acm.usb0
+    rmdir functions/acm.usb0 configs/c.1
+    cd ..
+    rmdir kingtest
+)
+```

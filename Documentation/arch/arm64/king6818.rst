@@ -37,7 +37,7 @@ Restart and clock constraints
 * SDHC0 and SDHC2 use level-high interrupts. On SDHC0 a multi-block write
   stalled with DATA_OVER asserted in MINTSTS (0x8) in edge mode. Replaying
   the pending interrupt released the write and the blocked ext4 journal.
-* The external connectors use the GL850G hub on EHCI. Removing suspended
+* The Type-A ports use the GL850G hub on EHCI. Removing suspended
   OHCI stalled the board. Keep OHCI disabled and USB autosuspend off.
 * The optional 1500 MHz boost applies to the tested IDS=11, RO=100 sample.
   Boost defaults to off. U-Boot translates an explicit overclock=1 in
@@ -83,6 +83,28 @@ DTBs with private GPIO and reset resources are incompatible.
   with GPIO-assisted STOP. The SoC lacks repeated START, so combined
   transfers use i2c-algo-bit in open-drain mode on the same pins.
   Only nonempty 7-bit messages are supported.
+
+Micro-USB dual-role port
+------------------------
+
+The Micro-USB socket uses the S5P6818 DWC2 core and its own UTMI PHY.
+Leave the ID and VBUS comparators connected. The internal ID signal
+selects the role. A userspace role override would hide real cable events.
+GPIO C28 (line 92) controls the active-high VBUS switch. Keep it low
+during early power setup and let DWC2 control the fixed regulator.
+The GL850G reset is on B8, independent of this switch.
+
+Update the kernel, DWC2 module and DTB together. An older kernel can
+drive C28 high before the regulator probes. Leave the port unplugged
+while upgrading. Never connect a powered host to an OTG host adapter.
+
+For a device test, bind a configfs ACM function to c0040000.usb and
+connect a data cable to a PC. Check for configured state, high speed,
+and bidirectional data. No gadget is bound by default. For a host test,
+unbind the gadget, disconnect the PC and insert a grounded-ID adapter.
+Check that the regulator turns on, a known device enumerates on DWC2,
+and unplugging the adapter turns VBUS off. Repeat the device test.
+Root hub registration alone does not verify the connector or VBUS.
 
 Clock and power domains
 -----------------------
