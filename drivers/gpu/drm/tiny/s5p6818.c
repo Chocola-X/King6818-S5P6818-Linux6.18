@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Nexell S5P6818 MLC0 RGB1 + video -> DPC0 -> HDMI.
+ * Nexell S5P6818 MLC0 RGB0 cursor + video + RGB1 -> DPC0 -> HDMI.
  *
  * Firmware establishes the routing, clocks and progressive RGB pipeline.
  * Scan out contiguous GEM buffers and return to firmware memory on disable.
@@ -12,6 +12,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/hdmi.h>
 #include <linux/i2c.h>
+#include <linux/interrupt.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -37,6 +38,7 @@
 #include <drm/drm_modeset_helper_vtables.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_simple_kms_helper.h>
+#include <drm/drm_vblank.h>
 
 #define MLC_CTRL		0x00
 #define MLC_TOP_DIRTY		BIT(3)
@@ -58,6 +60,15 @@
 #define VID_VSCALE		0xa4
 #define VID_FILTER		GENMASK(29, 28)
 #define MLC_SIZE		0x04
+#define RGB0_X			0x0c
+#define RGB0_Y			0x10
+#define RGB0_CTRL		0x24
+#define RGB0_HSTRIDE		0x28
+#define RGB0_VSTRIDE		0x2c
+#define RGB0_ALPHA		0x30
+#define RGB0_ADDR		0x38
+#define RGB_ARGB8888		0x06530000
+#define RGB_BLEND		BIT(2)
 #define RGB1_X			0x40
 #define RGB1_Y			0x44
 #define RGB1_CTRL		0x58
@@ -72,6 +83,7 @@
 #define DPC_CTRL		0x118
 #define DPC_ENABLE		BIT(15)
 #define DPC_IRQ_PENDING		BIT(10)
+#define DPC_IRQ_ENABLE		BIT(11)
 #define DPC_EVEN_VTOTAL		0x120
 #define DPC_VSSOFFSET		0x138
 #define DPC_EVEN_VSSOFFSET	0x140
@@ -144,6 +156,9 @@ struct nx_display {
 	struct drm_simple_display_pipe pipe;
 	struct drm_connector connector;
 	struct drm_plane video;
+	struct drm_plane cursor;
+	spinlock_t irq_lock;
+	bool has_irq;
 	void __iomem *mlc;
 	void __iomem *dpc;
 	void __iomem *sync;
@@ -639,7 +654,7 @@ static void nx_link_enable(struct nx_display *nx, bool enable)
 }
 
 /* RGB1 applies address and stride together at the next vertical blank. */
-static void nx_scanout(struct nx_display *nx, struct drm_plane_state *state)
+static void nx_scanout(struct nx_display *nx, struct drm_plane_state *state, bool wait)
 {
 	u32 addr = nx->firmware_addr, pitch = nx->width * 4;
 	u32 ctrl;
@@ -653,6 +668,8 @@ static void nx_scanout(struct nx_display *nx, struct drm_plane_state *state)
 	writel(addr, nx->mlc + RGB1_ADDR);
 	ctrl = readl(nx->mlc + RGB1_CTRL);
 	writel(ctrl | RGB_DIRTY, nx->mlc + RGB1_CTRL);
+	if (!wait)
+		return;
 
 	/* Keep the old GEM object pinned until the hardware has switched. */
 	if (readl_poll_timeout(nx->mlc + RGB1_CTRL, ctrl, !(ctrl & RGB_DIRTY),
@@ -769,6 +786,16 @@ static void nx_video_stop(struct nx_display *nx)
 	nx_video_latch(nx, 0);
 }
 
+static void nx_video_priority(struct nx_display *nx, bool cursor)
+{
+	u32 ctrl = readl(nx->mlc + MLC_CTRL);
+
+	/* Place video below the cursor but above the RGB1 desktop. */
+	if (FIELD_GET(MLC_PRIORITY, ctrl) != cursor)
+		writel((ctrl & ~MLC_PRIORITY) | FIELD_PREP(MLC_PRIORITY, cursor) |
+		       MLC_TOP_DIRTY, nx->mlc + MLC_CTRL);
+}
+
 static void nx_video_scanout(struct nx_display *nx, struct drm_plane_state *s)
 {
 	struct drm_framebuffer *fb;
@@ -780,10 +807,7 @@ static void nx_video_scanout(struct nx_display *nx, struct drm_plane_state *s)
 	}
 
 	fb = s->fb;
-	/* Priority zero places video above both RGB layers. */
-	ctrl = readl(nx->mlc + MLC_CTRL);
-	if (ctrl & MLC_PRIORITY)
-		writel((ctrl & ~MLC_PRIORITY) | MLC_TOP_DIRTY, nx->mlc + MLC_CTRL);
+	nx_video_priority(nx, nx->cursor.state->visible);
 
 	writel((s->dst.x1 << 16) | (s->dst.x2 - 1), nx->mlc + VID_X);
 	writel((s->dst.y1 << 16) | (s->dst.y2 - 1), nx->mlc + VID_Y);
@@ -797,7 +821,11 @@ static void nx_video_scanout(struct nx_display *nx, struct drm_plane_state *s)
 	writel(drm_fb_dma_get_gem_addr(fb, s, 2), nx->mlc + VID_CR_ADDR);
 
 	/* FORMAT = 0 selects separate Y, Cb and Cr planes with 4:2:0 sampling. */
-	nx_video_latch(nx, VID_POWER | VID_AWAKE | VID_ENABLE);
+	ctrl = VID_POWER | VID_AWAKE | VID_ENABLE;
+	if (nx->has_irq)
+		writel(ctrl | VID_DIRTY, nx->mlc + VID_CTRL);
+	else
+		nx_video_latch(nx, ctrl);
 }
 
 static void nx_video_update(struct drm_plane *plane, struct drm_atomic_state *atomic)
@@ -807,8 +835,10 @@ static void nx_video_update(struct drm_plane *plane, struct drm_atomic_state *at
 	int idx;
 
 	crtc = drm_atomic_get_new_crtc_state(atomic, &nx->pipe.crtc);
-	/* Modesets program both layers after the DPC clock has settled. */
+	/* Modesets program all layers after the DPC clock has settled. */
 	if (!crtc || !crtc->active || drm_atomic_crtc_needs_modeset(crtc))
+		return;
+	if (atomic->legacy_cursor_update)
 		return;
 	if (!drm_dev_enter(plane->dev, &idx))
 		return;
@@ -822,13 +852,171 @@ static const struct drm_plane_helper_funcs nx_video_helpers = {
 	.atomic_disable = nx_video_update,
 };
 
-static const struct drm_plane_funcs nx_video_funcs = {
+static const struct drm_plane_funcs nx_plane_funcs = {
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane = drm_atomic_helper_disable_plane,
 	.destroy = drm_plane_cleanup,
 	.reset = drm_atomic_helper_plane_reset,
 	.atomic_duplicate_state = drm_atomic_helper_plane_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_plane_destroy_state,
+};
+
+/* RGB0 is the top RGB layer. Hardware latches its own position at VSYNC. */
+static int nx_cursor_check(struct drm_plane *plane, struct drm_atomic_state *atomic)
+{
+	struct drm_plane_state *s = drm_atomic_get_new_plane_state(atomic, plane);
+
+	if (!s->crtc) {
+		s->visible = false;
+		return 0;
+	}
+	if (s->crtc_w > 64 || s->crtc_h > 64 ||
+	    ((s->fb->offsets[0] | s->fb->pitches[0]) & 3) ||
+	    ((s->src_x | s->src_y) & 0xffff))
+		return -EINVAL;
+
+	return drm_atomic_helper_check_plane_state(s,
+			drm_atomic_get_new_crtc_state(atomic, s->crtc),
+			DRM_PLANE_NO_SCALING, DRM_PLANE_NO_SCALING, true, false);
+}
+
+static void nx_cursor_scanout(struct nx_display *nx, struct drm_plane_state *s,
+			      bool wait)
+{
+	u32 ctrl;
+
+	if (s && s->visible) {
+		writel((s->dst.x1 << 16) | (s->dst.x2 - 1), nx->mlc + RGB0_X);
+		writel((s->dst.y1 << 16) | (s->dst.y2 - 1), nx->mlc + RGB0_Y);
+		writel(4, nx->mlc + RGB0_HSTRIDE);
+		writel(s->fb->pitches[0], nx->mlc + RGB0_VSTRIDE);
+		writel(0xf0000000, nx->mlc + RGB0_ALPHA);
+		writel(drm_fb_dma_get_gem_addr(s->fb, s, 0), nx->mlc + RGB0_ADDR);
+		ctrl = RGB_ARGB8888 | RGB_ENABLE | RGB_BLEND;
+	} else {
+		ctrl = readl(nx->mlc + RGB0_CTRL);
+		if (!(ctrl & RGB_ENABLE))
+			return;
+		ctrl &= ~RGB_ENABLE;
+	}
+	writel(ctrl | RGB_DIRTY, nx->mlc + RGB0_CTRL);
+	if (wait && readl_poll_timeout(nx->mlc + RGB0_CTRL, ctrl,
+				       !(ctrl & RGB_DIRTY), 100, 100000))
+		drm_err_ratelimited(&nx->drm, "cursor latch timeout\n");
+}
+
+static void nx_cursor_update(struct drm_plane *plane, struct drm_atomic_state *atomic)
+{
+	struct nx_display *nx = to_nx(plane->dev);
+	struct drm_plane_state *s = drm_atomic_get_new_plane_state(atomic, plane);
+	struct drm_plane_state *old = drm_atomic_get_old_plane_state(atomic, plane);
+	struct drm_crtc_state *crtc = drm_atomic_get_new_crtc_state(atomic, &nx->pipe.crtc);
+	int idx;
+
+	if (!crtc || !crtc->active || drm_atomic_crtc_needs_modeset(crtc))
+		return;
+	if (old->fb == s->fb && old->visible == s->visible &&
+	    drm_rect_equals(&old->dst, &s->dst) && drm_rect_equals(&old->src, &s->src))
+		return;
+	if (!drm_dev_enter(plane->dev, &idx))
+		return;
+	if (nx->video.state->visible && old->visible != s->visible)
+		nx_video_priority(nx, s->visible);
+	/* Legacy moves don't wait for vblank. Only wait when retiring a BO. */
+	nx_cursor_scanout(nx, s, old->visible &&
+			  (!s->visible || old->fb->obj[0] != s->fb->obj[0]));
+	drm_dev_exit(idx);
+}
+
+static const struct drm_plane_helper_funcs nx_cursor_helpers = {
+	.atomic_check = nx_cursor_check,
+	.atomic_update = nx_cursor_update,
+	.atomic_disable = nx_cursor_update,
+};
+
+/* DPCCTRL0[10] is write-one-to-clear. Serialize it with enable changes. */
+static void nx_set_vblank(struct nx_display *nx, bool on)
+{
+	unsigned long flags;
+	u32 ctrl;
+
+	spin_lock_irqsave(&nx->irq_lock, flags);
+	ctrl = readl(nx->dpc + DPC_CTRL) | DPC_IRQ_PENDING;
+	writel(on ? ctrl | DPC_IRQ_ENABLE : ctrl & ~DPC_IRQ_ENABLE,
+	       nx->dpc + DPC_CTRL);
+	spin_unlock_irqrestore(&nx->irq_lock, flags);
+}
+
+static int nx_enable_vblank(struct drm_simple_display_pipe *pipe)
+{
+	nx_set_vblank(to_nx(pipe->crtc.dev), true);
+	return 0;
+}
+
+static void nx_disable_vblank(struct drm_simple_display_pipe *pipe)
+{
+	nx_set_vblank(to_nx(pipe->crtc.dev), false);
+}
+
+static irqreturn_t nx_irq(int irq, void *data)
+{
+	struct nx_display *nx = data;
+	u32 ctrl;
+
+	spin_lock(&nx->irq_lock);
+	ctrl = readl(nx->dpc + DPC_CTRL);
+	if (!(ctrl & DPC_IRQ_PENDING)) {
+		spin_unlock(&nx->irq_lock);
+		return IRQ_NONE;
+	}
+	writel(ctrl, nx->dpc + DPC_CTRL);
+	spin_unlock(&nx->irq_lock);
+	drm_crtc_handle_vblank(&nx->pipe.crtc);
+	return IRQ_HANDLED;
+}
+
+static void nx_commit_tail(struct drm_atomic_state *atomic)
+{
+	struct drm_device *drm = atomic->dev;
+	struct nx_display *nx = to_nx(drm);
+	struct drm_crtc_state *s;
+	struct drm_crtc *crtc;
+	u32 ctrl;
+	int i, idx;
+
+	drm_atomic_helper_commit_modeset_disables(drm, atomic);
+	drm_atomic_helper_commit_planes(drm, atomic, 0);
+	drm_atomic_helper_commit_modeset_enables(drm, atomic);
+
+	/*
+	 * MLC has separate per-plane latches. An IRQ may already be pending
+	 * when the last dirty bit is written. Wait once for the whole commit,
+	 * then check the latches before reporting completion and retiring BOs.
+	 * The helper skips legacy cursor moves, which must not stall Xorg.
+	 */
+	drm_atomic_helper_wait_for_vblanks(drm, atomic);
+	for_each_new_crtc_in_state(atomic, crtc, s, i) {
+		if (!s->event)
+			continue;
+		if (s->active && drm_dev_enter(drm, &idx)) {
+			if (readl_poll_timeout(nx->mlc + RGB1_CTRL, ctrl,
+					       !(ctrl & RGB_DIRTY), 100, 100000) ||
+			    readl_poll_timeout(nx->mlc + VID_CTRL, ctrl,
+					       !(ctrl & VID_DIRTY), 100, 100000))
+				drm_err_ratelimited(drm, "MLC flip latch timeout\n");
+			drm_dev_exit(idx);
+		}
+		spin_lock_irq(&drm->event_lock);
+		drm_crtc_send_vblank_event(crtc, s->event);
+		s->event = NULL;
+		spin_unlock_irq(&drm->event_lock);
+	}
+	drm_atomic_helper_commit_hw_done(atomic);
+	drm_atomic_helper_cleanup_planes(drm, atomic);
+}
+
+static const struct drm_mode_config_helper_funcs nx_mode_helpers = {
+	.atomic_commit_tail = nx_commit_tail,
 };
 
 static void nx_enable(struct drm_simple_display_pipe *pipe,
@@ -867,10 +1055,13 @@ static void nx_enable(struct drm_simple_display_pipe *pipe,
 	if (nx->vic != drm_match_cea_mode(m))
 		goto out;
 	nx_set_avi(nx, m);
-	nx_scanout(nx, plane_state);
+	nx_scanout(nx, plane_state, true);
+	nx_cursor_scanout(nx, nx->cursor.state, false);
 	nx_video_scanout(nx, nx->video.state);
 	nx_link_enable(nx, true);
 out:
+	if (nx->has_irq)
+		drm_crtc_vblank_on(&pipe->crtc);
 	mutex_unlock(&nx->link_lock);
 	drm_dev_exit(idx);
 }
@@ -880,12 +1071,15 @@ static void nx_disable(struct drm_simple_display_pipe *pipe)
 	struct nx_display *nx = to_nx(pipe->crtc.dev);
 	int idx;
 
+	if (nx->has_irq)
+		drm_crtc_vblank_off(&pipe->crtc);
 	if (!drm_dev_enter(pipe->crtc.dev, &idx))
 		return;
 	mutex_lock(&nx->link_lock);
 	nx_link_enable(nx, false);
 	nx_video_stop(nx);
-	nx_scanout(nx, NULL);
+	nx_cursor_scanout(nx, NULL, true);
+	nx_scanout(nx, NULL, true);
 	mutex_unlock(&nx->link_lock);
 	drm_dev_exit(idx);
 }
@@ -912,19 +1106,15 @@ static void nx_update(struct drm_simple_display_pipe *pipe, struct drm_plane_sta
 	if (!state->visible || drm_atomic_crtc_needs_modeset(pipe->crtc.state))
 		return;
 
-	/*
-	 * The simple pipe adds all affected planes even for video-only
-	 * flips. The video update already waits for the next vertical
-	 * blank, so avoid a second latch for an unchanged RGB1 scanout.
-	 */
-	if (nx->video.state->visible && old->visible && old->fb == state->fb &&
+	/* Cursor moves and video-only updates also include the primary plane. */
+	if (old->visible && old->fb == state->fb &&
 	    drm_rect_equals(&old->src, &state->src))
 		return;
 
 	if (!drm_dev_enter(&nx->drm, &idx))
 		return;
 
-	nx_scanout(nx, state);
+	nx_scanout(nx, state, !nx->has_irq);
 	drm_dev_exit(idx);
 }
 
@@ -934,6 +1124,8 @@ static const struct drm_simple_display_pipe_funcs nx_pipe_funcs = {
 	.disable = nx_disable,
 	.check = nx_check,
 	.update = nx_update,
+	.enable_vblank = nx_enable_vblank,
+	.disable_vblank = nx_disable_vblank,
 };
 
 static const struct drm_mode_config_funcs nx_mode_funcs = {
@@ -979,6 +1171,7 @@ static void nx_put_ddc(void *data)
 
 static int nx_probe(struct platform_device *pdev)
 {
+	static const u32 cursor_formats[] = { DRM_FORMAT_ARGB8888 };
 	static const u32 video_formats[] = { DRM_FORMAT_YUV420 };
 	static const u32 formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
 	struct device *dev = &pdev->dev;
@@ -1087,12 +1280,40 @@ static int nx_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	ret = drm_universal_plane_init(drm, &nx->video, drm_crtc_mask(&nx->pipe.crtc),
-				       &nx_video_funcs, video_formats, ARRAY_SIZE(video_formats),
+				       &nx_plane_funcs, video_formats, ARRAY_SIZE(video_formats),
 				       NULL, DRM_PLANE_TYPE_OVERLAY, "MLC video");
 	if (ret)
 		return ret;
 	drm_plane_helper_add(&nx->video, &nx_video_helpers);
+	ret = drm_universal_plane_init(drm, &nx->cursor, drm_crtc_mask(&nx->pipe.crtc),
+				       &nx_plane_funcs, cursor_formats, ARRAY_SIZE(cursor_formats),
+				       NULL, DRM_PLANE_TYPE_CURSOR, "MLC RGB0");
+	if (ret)
+		return ret;
+	drm_plane_helper_add(&nx->cursor, &nx_cursor_helpers);
+	nx->pipe.crtc.cursor = &nx->cursor;
+	drm->mode_config.cursor_width = 64;
+	drm->mode_config.cursor_height = 64;
 	drm_mode_config_reset(drm);
+
+	/* Older DTs use the synchronous latch polling path. */
+	if (of_property_present(dev->of_node, "interrupts")) {
+		int irq = platform_get_irq(pdev, 0);
+
+		if (irq < 0)
+			return irq;
+		spin_lock_init(&nx->irq_lock);
+		nx_set_vblank(nx, false);
+		ret = drm_vblank_init(drm, 1);
+		if (ret)
+			return ret;
+		drm_crtc_vblank_reset(&nx->pipe.crtc);
+		ret = devm_request_irq(dev, irq, nx_irq, 0, "s5p6818-dpc0", nx);
+		if (ret)
+			return dev_err_probe(dev, ret, "DPC0 vblank IRQ\n");
+		nx->has_irq = true;
+		drm->mode_config.helper_private = &nx_mode_helpers;
+	}
 
 	nx->firmware_addr = res.start;
 	ret = aperture_remove_conflicting_devices(res.start, resource_size(&res),
@@ -1126,7 +1347,8 @@ static void nx_remove(struct platform_device *pdev)
 	drm_atomic_helper_shutdown(&nx->drm);
 	/* Unplug prevents the normal disable callback entering the device. */
 	nx_video_stop(nx);
-	nx_scanout(nx, NULL);
+	nx_cursor_scanout(nx, NULL, true);
+	nx_scanout(nx, NULL, true);
 }
 
 static void nx_shutdown(struct platform_device *pdev)

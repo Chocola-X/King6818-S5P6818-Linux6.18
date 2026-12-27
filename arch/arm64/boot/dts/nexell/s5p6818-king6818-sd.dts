@@ -541,6 +541,7 @@
 
 		hdmi: display@c0102000 {
 			compatible = "nexell,s5p6818-hdmi-display";
+			interrupts = <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
 			reg = <0xc0102000 0x100>, <0xc0102800 0x1d8>,
 			      <0xc0101014 0x10>, <0xc0200000 0x10200>,
 			      <0xc00f0000 0x84>, <0xc0230000 0x60>,
