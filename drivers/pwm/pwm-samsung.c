@@ -19,6 +19,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pwm.h>
+#include <linux/reset.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/time.h>
@@ -496,6 +497,7 @@ static const struct samsung_pwm_variant s5pc100_variant = {
 };
 
 static const struct of_device_id samsung_pwm_matches[] = {
+	{ .compatible = "nexell,s5p6818-pwm", .data = &s5pc100_variant },
 	{ .compatible = "samsung,s3c2410-pwm", .data = &s3c24xx_variant },
 	{ .compatible = "samsung,s3c6400-pwm", .data = &s3c64xx_variant },
 	{ .compatible = "samsung,s5p6440-pwm", .data = &s5p64x0_variant },
@@ -519,7 +521,7 @@ static int pwm_samsung_parse_dt(struct pwm_chip *chip)
 	memcpy(&our_chip->variant, match->data, sizeof(our_chip->variant));
 
 	of_property_for_each_u32(np, "samsung,pwm-outputs", val) {
-		if (val >= SAMSUNG_PWM_NUM) {
+		if (val >= chip->npwm) {
 			dev_err(pwmchip_parent(chip),
 				"%s: invalid channel index in samsung,pwm-outputs property\n",
 								__func__);
@@ -542,16 +544,17 @@ static int pwm_samsung_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct samsung_pwm_chip *our_chip;
 	struct pwm_chip *chip;
+	bool nexell = of_device_is_compatible(dev->of_node, "nexell,s5p6818-pwm");
 	unsigned int chan;
 	int ret;
 
-	chip = devm_pwmchip_alloc(&pdev->dev, SAMSUNG_PWM_NUM, sizeof(*our_chip));
+	chip = devm_pwmchip_alloc(dev, nexell ? 4 : SAMSUNG_PWM_NUM, sizeof(*our_chip));
 	if (IS_ERR(chip))
 		return PTR_ERR(chip);
 	our_chip = to_samsung_pwm_chip(chip);
 
 	chip->ops = &pwm_samsung_ops;
-	our_chip->inverter_mask = BIT(SAMSUNG_PWM_NUM) - 1;
+	our_chip->inverter_mask = BIT(chip->npwm) - 1;
 
 	if (IS_ENABLED(CONFIG_OF) && pdev->dev.of_node) {
 		ret = pwm_samsung_parse_dt(chip);
@@ -575,7 +578,15 @@ static int pwm_samsung_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(our_chip->base_clk),
 				     "failed to get timer base clk\n");
 
-	for (chan = 0; chan < SAMSUNG_PWM_NUM; ++chan)
+	if (nexell) {
+		struct reset_control *rst;
+
+		rst = devm_reset_control_get_exclusive_deasserted(dev, NULL);
+		if (IS_ERR(rst))
+			return dev_err_probe(dev, PTR_ERR(rst), "PWM reset\n");
+	}
+
+	for (chan = 0; chan < chip->npwm; ++chan)
 		if (our_chip->variant.output_mask & BIT(chan))
 			pwm_samsung_set_invert(our_chip, chan, true);
 
@@ -603,7 +614,7 @@ static int pwm_samsung_resume(struct device *dev)
 	struct samsung_pwm_chip *our_chip = to_samsung_pwm_chip(chip);
 	unsigned int i;
 
-	for (i = 0; i < SAMSUNG_PWM_NUM; i++) {
+	for (i = 0; i < chip->npwm; i++) {
 		struct pwm_device *pwm = &chip->pwms[i];
 		struct samsung_pwm_channel *chan = &our_chip->channel[i];
 

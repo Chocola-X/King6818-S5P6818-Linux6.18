@@ -232,6 +232,7 @@ config SERIAL_SAMSUNG
 config SERIAL_SAMSUNG_UARTS
 	int
 	depends on SERIAL_SAMSUNG
+	default 6 if ARCH_NEXELL
 	default 4
 	help
 	  Select the number of available UART ports for the Samsung S3C
