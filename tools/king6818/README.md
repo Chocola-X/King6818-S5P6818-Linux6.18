@@ -6,13 +6,15 @@
 
 `debian13`、`alpine325`、`alma9` 分别对应 Debian 13、Alpine 3.25、AlmaLinux 9。每个平台提供 `minimal` 命令行版与 `desktop` 桌面版。压缩包上限 1,900,000,000 字节，安装后的文件系统会更大。每个包都支持下面两种模式。
 
-桌面版使用 LightDM 和 Xfce，选择 neko 登录。提供浏览器、文件管理器、终端、文本编辑、图片查看、影音播放、中文拼音、网络和音量控制、可移动存储、截图和归档工具。AlmaLinux 使用 bluetoothctl，另两版附带 Blueman。默认壁纸及登录背景来自 art/background.jpeg。
+桌面版使用 LightDM 和 Xfce，选择 neko 登录。提供浏览器、文件管理器、终端、文本编辑、图片查看、影音播放、中文拼音、网络和音量控制、可移动存储、截图和归档工具。AlmaLinux 使用 bluetoothctl，另两版附带 Blueman。默认壁纸及登录背景来自 art/background.jpeg。首次登录将 Xfce 面板菜单设为浅色，以后可在面板首选项自行修改。
 
 桌面首次登录时开启 Xfwm4 合成，关闭窗口阴影和 GTK 动画。粉色面板背景与深紫终端的不透明度为 85%，窗口装饰为 95%，普通应用内容保持不透明。GTK 3 配色可在 `~/.config/gtk-3.0/gtk.css` 修改。
 
 Xorg 使用 Glamor、MLC RGB0 硬件光标并启用 PageFlip。Xfwm4 默认用 XPresent 同步到 DPC0 垂直消隐中断。升级旧系统时需配套更新显示模块、设备树和 `/usr/local/sbin/xorg-prepare`。若旧用户登录后没有窗口边框，在该用户的桌面终端执行 `xfconf-query -c xfwm4 -p /general/vblank_mode -n -t string -s xpresent` 后重新登录。Alpine 的 GLX 路径可能缺少 `GLX_EXT_texture_from_pixmap`，自动选择 GLX 会导致 Xfwm4 退出。
 
 系统包管理器保留用户空间升级，排除发行版内核。请单独维护 KING6818 的内核安全更新。AlmaLinux 9 使用 EPEL 和 CRB，板级内核未启用 SELinux，系统也禁用 SELinux。Alpine 使用 OpenRC，其余使用 systemd。
+
+AlmaLinux 9 镜像恢复 systemd-logind 和 getty.target。桌面版将 tty1 留给 LightDM，命令行版保留 tty1 登录。EPEL 的 xfce4-notifyd 0.8 使用 SQLite STRICT 表，系统 SQLite 3.34 无法创建。仅桌面版从 Debian 12 的 arm64 包提取经过 SHA-256 校验的 SQLite 3.40.1，安装到 `/usr/local/lib/king6818/notifyd/`。仅通知守护进程通过 XDG 自启动加载它，系统库保持不变。私有库版本记入 VERSIONS，更新时需同步检查下载地址、哈希和 glibc 兼容性。
 
 ## Linux 工作站
 

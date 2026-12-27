@@ -67,6 +67,20 @@ END
 cat >/etc/profile.d/king-input.sh <<'END'
 export GTK_IM_MODULE=ibus QT_IM_MODULE=ibus XMODIFIERS=@im=ibus
 END
+if [[ $DISTRO == alma9 ]]; then
+    # xfce4-notifyd 0.8 creates STRICT tables. Scope the newer library to
+    # this process, without changing the system linker path or child apps.
+    lib=/usr/local/lib/king6818/notifyd
+    daemon=/usr/lib64/xfce4/notifyd/xfce4-notifyd
+    entry=/etc/xdg/autostart/xfce4-notifyd.desktop
+    test -x "$daemon"
+    install -Dm644 /board/notifyd/libsqlite3.so.0 "$lib/libsqlite3.so.0"
+    install -Dm644 /board/notifyd/copyright /usr/share/licenses/king6818-notifyd/copyright
+    exec_line="/lib/ld-linux-aarch64.so.1 --library-path $lib $daemon"
+    grep -Fxq "Exec=$daemon" "$entry"
+    sed -i "s|^Exec=.*|Exec=$exec_line|" "$entry"
+fi
+
 for program in startxfce4 xfconf-query lightdm ibus-daemon; do command -v "$program"; done
 
 if [[ $DISTRO == debian13 || $DISTRO == alma9 ]]; then

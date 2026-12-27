@@ -18,6 +18,8 @@ done
 setting xfwm4 /general/frame_opacity int 95
 setting xfwm4 /general/use_compositing bool true
 setting xsettings /Net/EnableAnimations bool false
+# Use the light variant for panel menus even on EL9.
+setting xfce4-panel /panels/dark-mode bool false
 setting xfce4-terminal /color-use-theme bool false
 setting xfce4-terminal /color-background string '#302340'
 setting xfce4-terminal /color-foreground string '#fff2fa'

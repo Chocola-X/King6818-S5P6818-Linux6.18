@@ -24,6 +24,17 @@ if [[ $DISTRO == alma9 ]]; then
     cp rtl/usr/lib/firmware/rtlwifi/rtl8723bu*.bin stage/realtek/rtlwifi/
     cp rtl/usr/share/doc/firmware-realtek/copyright stage/realtek/
     echo 'firmware-realtek=20250410-2' >>base.version
+    if [[ $PROFILE == desktop ]]; then
+        # Bookworm's arm64 SQLite supports STRICT tables and EL9's glibc 2.34.
+        sqlite=3.40.1-2+deb12u2
+        curl -fLsS --retry 3 "https://deb.debian.org/debian/pool/main/s/sqlite3/libsqlite3-0_${sqlite}_arm64.deb" -o sqlite.deb
+        echo 'a690f7f2aa6435bd1fd7cbbd2216acb9acbb8c48c9721f2c195766375439eb13  sqlite.deb' | sha256sum -c -
+        dpkg-deb -x sqlite.deb sqlite
+        mkdir -p stage/notifyd
+        cp -L sqlite/usr/lib/aarch64-linux-gnu/libsqlite3.so.0 stage/notifyd/
+        cp sqlite/usr/share/doc/libsqlite3-0/copyright stage/notifyd/
+        echo "notifyd-libsqlite3=$sqlite" >>base.version
+    fi
 fi
 id=$(docker create --platform linux/arm64 -e DISTRO -e PROFILE \
     -v "$here:/king:ro" -v "$PWD/stage:/board:ro" -v "$PWD/coda.bin:/coda.bin:ro" \

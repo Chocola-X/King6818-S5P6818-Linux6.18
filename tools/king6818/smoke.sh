@@ -70,6 +70,22 @@ run() {
         test ! -e /opt/king-install/armed
         id -nG neko | grep -Ew "sudo|wheel"
         test -e /lib/modules/$(uname -r)/king6818-cpufreq.ko'
+    if [[ $distro == alma9 ]]; then
+        remote 'set -e
+            systemctl is-active --quiet systemd-logind.service
+            systemctl is-active --quiet getty.target
+            test "$(loginctl show-session self -p Name --value)" = root'
+        if [[ $profile == desktop ]]; then
+            remote 'set -e
+                test ! -L /etc/systemd/system/getty.target.wants/getty@tty1.service
+                lib=/usr/local/lib/king6818/notifyd
+                daemon=/usr/lib64/xfce4/notifyd/xfce4-notifyd
+                ld=/lib/ld-linux-aarch64.so.1
+                grep -Fxq "Exec=$ld --library-path $lib $daemon" /etc/xdg/autostart/xfce4-notifyd.desktop
+                "$ld" --library-path "$lib" --list "$daemon" | grep -F "$lib/libsqlite3.so.0"
+                "$ld" --library-path "$lib" /usr/bin/python3 -c "import sqlite3; sqlite3.connect(\":memory:\").execute(\"CREATE TABLE t(x TEXT) STRICT\")"'
+        fi
+    fi
     if [[ $profile == desktop && ( $distro == debian13 || $distro == alma9 ) ]]; then
         remote 'set -e
             grep -Fxq Theme=chocola /etc/plymouth/plymouthd.conf
@@ -86,6 +102,7 @@ run() {
             grep -q king6818.jpeg /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
             grep -q xpresent /home/neko/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
             grep -q xpresent /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+            grep -Fxq "setting xfce4-panel /panels/dark-mode bool false" /usr/local/sbin/king-desktop
             command -v startxfce4
             command -v lightdm'
     else

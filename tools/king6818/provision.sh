@@ -108,6 +108,12 @@ else
         # EL9's container image can omit the remount job. Both U-Boot and
         # QEMU start with ro. Let the native unit run after root fsck.
         systemctl --root=/ unmask systemd-remount-fs.service
+        # Restore PAM sessions, polkit authentication and virtual consoles.
+        systemctl --root=/ unmask systemd-logind.service getty.target
+        if [ "$PROFILE" = desktop ]; then
+            # LightDM owns tty1. Leave serial and on-demand gettys alone.
+            systemctl --root=/ disable getty@tty1.service
+        fi
         enable local-fs systemd-remount-fs
         test -x /usr/lib/systemd/systemd-remount-fs
         test -L /etc/systemd/system/local-fs.target.wants/systemd-remount-fs.service
