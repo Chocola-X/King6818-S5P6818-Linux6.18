@@ -41,7 +41,7 @@ run() {
     cmp Image ../linux/arch/arm64/boot/Image
     qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a53 -smp 8 -m 1956 -nographic -no-reboot \
         -kernel Image \
-        -append "console=ttyAMA0 root=PARTUUID=$id-02 rootwait ro maxcpus=1 net.ifnames=0 panic=5 systemd.journald.forward_to_console=1 systemd.show_status=1" \
+        -append "console=ttyAMA0 root=PARTUUID=$id-02 rootwait ro loglevel=7 net.ifnames=0 panic=5 systemd.journald.forward_to_console=1 systemd.show_status=1" \
         -drive file="$boot",if=none,format=raw,id=os -device virtio-blk-device,drive=os \
         -netdev user,id=net,hostfwd=tcp:127.0.0.1:$port-:22 -device virtio-net-device,netdev=net \
         -device virtio-rng-device "$@" >"$boot.log" 2>&1 </dev/null &
@@ -57,6 +57,8 @@ run() {
         fi
         sleep 1
     done
+    # Do not let the userspace hotplug fallback hide an SMP boot failure.
+    grep -Fq 'SMP: Total of 8 processors activated.' "$boot.log"
     user=neko remote 'echo www.nekopara.uk | sudo -S true'
     remote 'set -e
         uname -r

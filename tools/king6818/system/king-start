@@ -1,4 +1,5 @@
 #!/bin/sh
 set -eu
-/usr/local/sbin/king-online 4
-/usr/local/sbin/king-online 8
+# Current firmware boots all eight cores. Older firmware may start only CPU0.
+[ "$(cat /sys/devices/system/cpu/online)" = 0-7 ] && exit 0
+exec /usr/local/sbin/king-online 8

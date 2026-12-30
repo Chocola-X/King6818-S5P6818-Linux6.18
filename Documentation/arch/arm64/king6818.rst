@@ -28,8 +28,11 @@ Image.gz and king6818.dtb in partition 1. The SD build boots from SDHC0
 (PARTUUID 68181301-02). The eMMC build boots from SDHC2 (68181302-02)
 and polls the removable SDHC0 slot. Both expose writable user areas.
 The eMMC hardware boot partitions retain the MMC core's default protection.
-Firmware initializes DDR, the display, clocks and pins. Its boot arguments
-include maxcpus=1. Board userspace brings up the other CPUs in two stages.
+Firmware initializes DDR, the display, clocks and pins. Linux brings up
+all eight cores during SMP initialization. Board userspace only tries to
+online missing CPUs for compatibility with older firmware. When upgrading
+firmware on an existing root filesystem, update king-start first. The old
+script requires exactly four CPUs online at its intermediate check.
 
 Restart and clock constraints
 -----------------------------
