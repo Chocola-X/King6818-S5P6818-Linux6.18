@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# BusyBox init respawns this process. Never open a missing serial port.
+while :; do
+    for tty in ttySAC0 ttyAMA0; do
+        if [ -c "/dev/$tty" ]; then
+            exec /sbin/getty -L 115200 "$tty" vt100
+        fi
+    done
+    sleep 5
+done

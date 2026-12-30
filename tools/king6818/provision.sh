@@ -93,8 +93,13 @@ tty1::respawn:/sbin/getty 38400 tty1
 ::shutdown:/sbin/openrc shutdown
 INIT
     fi
-    echo 'ttyAMA0::respawn:/sbin/getty -L 115200 ttyAMA0 vt100' >>/etc/inittab
-    echo ttyAMA0 >>/etc/securetty
+    # UART0 is ttySAC0 on KING6818 and ttyAMA0 on QEMU virt.
+    install -m755 /king/system/king-serial-getty /usr/local/sbin/king-serial-getty
+    sed -i '/^ttyAMA0::/d; /^ttySAC0::/d; /::respawn:.*king-serial-getty$/d' /etc/inittab
+    echo '::respawn:/usr/local/sbin/king-serial-getty' >>/etc/inittab
+    for tty in ttySAC0 ttyAMA0; do
+        grep -Fxq "$tty" /etc/securetty || echo "$tty" >>/etc/securetty
+    done
 else
     mkdir -p /etc/systemd/system /etc/systemd/sleep.conf.d
     install -m644 /king/system/king-sleep.conf /etc/systemd/sleep.conf.d/king6818.conf
